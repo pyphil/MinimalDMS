@@ -55,6 +55,59 @@ class Tag(models.Model):
         return number_of_items
 
 
+class Folder(models.Model):
+    name = models.CharField(max_length=50)
+    # folders which are still in use can't be deleted
+    parent = models.ForeignKey(
+        'self', on_delete=models.PROTECT, blank=True, null=True, related_name='subfolders')
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def get_number_of_items(self):
+        return Document.objects.filter(folder=self.id).count()
+
+
+class ArchiveTemplate(models.Model):
+    """Suggestions for archiving files in which certain words or persons occur."""
+    name = models.CharField('Name', max_length=60, unique=True)
+
+    keywords = models.TextField('Schlagworte', max_length=1000, blank=True)
+    persons = models.ManyToManyField(
+        Person, blank=True, related_name='+', verbose_name='Personen')
+    match_all = models.BooleanField('Bedingung', default=False)
+
+    # entries which are still in use can't be deleted
+    status = models.ForeignKey(
+        Status, on_delete=models.PROTECT, blank=True, null=True, related_name='+', verbose_name='Status')
+    doctype = models.ForeignKey(
+        Doctype, on_delete=models.PROTECT, blank=True, null=True, related_name='+', verbose_name='Dokumentenart')
+    folder = models.ForeignKey(
+        Folder, on_delete=models.PROTECT, blank=True, null=True, related_name='+', verbose_name='Ordner')
+    person = models.ForeignKey(
+        Person, on_delete=models.PROTECT, blank=True, null=True, related_name='+', verbose_name='Person')
+    tags = models.ManyToManyField(Tag, blank=True, related_name='+', verbose_name='Tags')
+
+    class Meta:
+        verbose_name = 'Archivierungsvorlage'
+        verbose_name_plural = 'Archivierungsvorlagen'
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def keyword_list(self):
+        return [line.strip() for line in self.keywords.splitlines() if line.strip()]
+
+    @classmethod
+    def used_ids(cls, model):
+        """The ids of all folders, tags, document types or persons in the templates."""
+        return {
+            pk for field in cls._meta.get_fields() if field.related_model is model
+            for pk in cls.objects.filter(**{f'{field.name}__isnull': False}).values_list(field.name, flat=True)}
+
+
 class DocumentQuerySet(models.QuerySet):
     def _allowed(self, user, **permission):
         if not user.is_active:
@@ -102,6 +155,8 @@ class Document(models.Model):
     doctype = models.ForeignKey(Doctype, on_delete=models.DO_NOTHING)
     person = models.ForeignKey(Person, on_delete=models.DO_NOTHING, blank=True, null=True)
     tags = models.ManyToManyField(Tag, blank=True)
+    folder = models.ForeignKey(
+        Folder, on_delete=models.PROTECT, blank=True, null=True, related_name='documents')
     date = models.DateTimeField(auto_now=True, null=True, blank=True)
     docdate = models.DateField()
     resubmission = models.DateField(null=True, blank=True)
@@ -162,7 +217,7 @@ class DocumentPermission(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                check=Q(user__isnull=True, group__isnull=False) | Q(user__isnull=False, group__isnull=True),
+                condition=Q(user__isnull=True, group__isnull=False) | Q(user__isnull=False, group__isnull=True),
                 name='permission_for_user_or_group'),
             models.UniqueConstraint(fields=['document', 'user'], name='one_permission_per_user'),
             models.UniqueConstraint(fields=['document', 'group'], name='one_permission_per_group'),

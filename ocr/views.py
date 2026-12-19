@@ -1,26 +1,31 @@
 from django.shortcuts import get_object_or_404, redirect, render
 from .forms import (
-    DocumentForm, DocumentFormEdit, DocumentFormInput, TagForm, DoctypeForm, PermissionForm, PersonForm,
-    RegistrationForm,
+    ArchiveTemplateForm, DocumentFormEdit, DocumentFormInput, FolderForm, TagForm, DoctypeForm,
+    PermissionForm, PersonForm, RegistrationForm, is_pdf,
 )
-from .models import Document, Version, Tag, Status, Doctype, Person
-from .processing import get_thumbnail, purge, start_ocr
-from django.http import FileResponse, Http404
+from .folders import get_tree, sort_key, subtree_ids
+from .inbox import get_all_paths, get_file, get_files, move_to_archive, new_archive_name, save_upload
+from .models import ArchiveTemplate, Document, Folder, Version, Tag, Status, Doctype, Person
+from .mail import DraftTooLarge, create_draft
+from .processing import (
+    clean_inbox_thumbnails, get_inbox_thumbnail, get_thumbnail, purge, read_inbox_text, start_ocr,
+)
+from .suggestions import suggest, suggest_name
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 import os
-import datetime
-import shutil
-from uuid import uuid4
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied, SuspiciousFileOperation
+from django.urls import reverse
 from django.utils import timezone
 from django.utils._os import safe_join
 from django.utils.cache import get_conditional_response
 from django.utils.html import format_html
+from django.utils.http import content_disposition_header
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_POST
 
@@ -34,7 +39,7 @@ def process_document(request, document):
 
 
 def scaninput_required(view):
-    # Files in the inbox folder don't belong to anyone yet
+    # the templates are maintained by those who archive the scans
     return login_required(permission_required('ocr.access_scaninput', raise_exception=True)(view))
 
 
@@ -59,58 +64,117 @@ def register(request):
 
 @login_required
 def inbox(request):
-    f = DocumentForm()
-    permission_form = PermissionForm(request.POST or None, user=request.user)
-
-    if request.method == 'POST':
-        f = DocumentForm(request.POST, request.FILES)
-        if f.is_valid() and permission_form.is_valid():
-            with transaction.atomic():
-                f.instance.owner = request.user
-                document = f.save()
-                permission_form.save(document)
-            process_document(request, document)
-            return redirect('archive')
-
-    return render(request, 'inbox.html', {'form': f, 'permission_form': permission_form})
+    clean_inbox_thumbnails(get_all_paths())
+    files = get_files(request.user)
+    for file in files:
+        file.discardable = file.can_discard(request.user)
+    return render(request, 'inbox.html', {'inbox_files': files})
 
 
-@scaninput_required
-def scaninput(request):
-    inbox_files = get_inbox_files()
+@login_required
+@require_POST
+def upload(request):
+    """Put one file into the inbox of the user, the page sends them one after the other."""
+    file = request.FILES.get('file')
+    if file is None:
+        return JsonResponse({'error': 'Es wurde keine Datei übertragen.'}, status=400)
+    if not is_pdf(file):
+        return JsonResponse({'error': 'Es handelt sich nicht um eine lesbare PDF-Datei.'}, status=400)
+    try:
+        # milliseconds
+        modified = int(request.POST.get('modified', '')) / 1000
+    except (ValueError, OverflowError):
+        modified = None
+    saved = save_upload(request.user, file, modified)
+    return JsonResponse({'url': reverse('inbox_file', args=[saved.source, saved.name])})
 
-    return render(request, 'scaninput.html', {'inbox_files': inbox_files})
+
+def no_longer_there(request, name):
+    messages.info(request, format_html('<b>{}</b> liegt nicht mehr in der Inbox.', name))
+    return redirect('inbox')
 
 
-@scaninput_required
-def inbox_scaninput(request):
-    file = request.POST.get('save') or request.POST.get('inbox_file')
-    # only accept files which are really in the inbox, never a path
-    if file not in [f['filename'] for f in get_inbox_files()]:
-        return redirect('scaninput')
+@login_required
+def inbox_file(request, source, name):
+    """Archive a file. suggest_inbox adds the other suggestions as soon as its text has been read."""
+    try:
+        file = get_file(source, name, request.user)
+    except FileNotFoundError:
+        return no_longer_there(request, name)
 
-    f = DocumentFormInput()
-    permission_form = PermissionForm(request.POST if request.POST.get('save') else None, user=request.user)
-    if request.POST.get('save'):
-        f = DocumentFormInput(request.POST)
-        if f.is_valid() and permission_form.is_valid():
-            uuid_dir = str(uuid4())
-            dest_path = os.path.join(settings.MEDIA_ROOT, 'data', uuid_dir)
+    files = [(other.source, other.name) for other in get_files(request.user)]
+    position = files.index((source, name)) if (source, name) in files else 0
+    # those after this file come first
+    others = files[position + 1:] + files[:position]
+
+    data = request.POST if request.method == 'POST' else None
+    form = DocumentFormInput(data, initial={
+        'name': suggest_name(name), 'docdate': file.date.date().isoformat()})
+    permission_form = PermissionForm(data, user=request.user)
+    if form.is_valid() and permission_form.is_valid():
+        try:
             # if the file can't be moved, the document isn't saved either
             with transaction.atomic():
-                document = f.save(commit=False)
+                document = form.save(commit=False)
                 document.owner = request.user
-                document.file = f'data/{uuid_dir}/{file}'
+                document.file = new_archive_name(file)
                 document.save()
-                f.save_m2m()
+                form.save_m2m()
                 permission_form.save(document)
-                os.makedirs(dest_path)
-                shutil.move(os.path.join(settings.MEDIA_ROOT, 'inbox', file), dest_path)
+                move_to_archive(file, document.path)
+        except FileNotFoundError:
+            return no_longer_there(request, name)
+        except OSError:
+            messages.error(request, format_html(
+                '<b>{}</b> wurde nicht archiviert, die Datei lässt sich nicht verschieben. '
+                'Ist sie gerade geöffnet?', name))
+        else:
             process_document(request, document)
+            if 'next' in request.POST:
+                return redirect('inbox_file', *others[0]) if others else redirect('inbox')
             return redirect('archive')
 
-    return render(request, 'inbox_scaninput.html', {
-        'form': f, 'file': file, 'permission_form': permission_form})
+    return render(request, 'inbox_file.html', {
+        'form': form, 'file': file, 'permission_form': permission_form, 'others': len(others),
+        'discardable': file.can_discard(request.user)})
+
+
+@login_required
+@require_POST
+def discard_inbox_file(request, source, name):
+    """Delete a file which is not archived, there is no trash for these."""
+    try:
+        file = get_file(source, name, request.user)
+        if not file.can_discard(request.user):
+            raise PermissionDenied
+        os.remove(file.path)
+    except FileNotFoundError:
+        return no_longer_there(request, name)
+    except OSError:
+        messages.error(request, format_html(
+            '<b>{}</b> wurde nicht gelöscht, die Datei lässt sich nicht entfernen. Ist sie gerade geöffnet?', name))
+    else:
+        messages.info(request, format_html('<b>{}</b> wurde gelöscht.', name))
+    return redirect('inbox')
+
+
+def get_inbox_file_or_404(request, source, name):
+    try:
+        return get_file(source, name, request.user)
+    except FileNotFoundError:
+        raise Http404
+
+
+@login_required
+def suggest_inbox(request, source, name):
+    file = get_inbox_file_or_404(request, source, name)
+    try:
+        text = read_inbox_text(file.path)
+    except FileNotFoundError:
+        raise Http404
+    response = JsonResponse(suggest(text or '', file.date.date()))
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @login_required
@@ -227,19 +291,36 @@ def purge_document(request, id):
     return back_to_archive(request)
 
 
-def selected_ids(request, name):
+def selected_ids(data, name):
     # more than 18 digits don't fit into the database
-    return [int(value) for value in request.GET.getlist(name) if value.isdecimal() and len(value) <= 18]
+    return [int(value) for value in data.getlist(name) if value.isdecimal() and len(value) <= 18]
+
+
+@login_required
+@require_POST
+def move_documents(request):
+    """Put documents into a folder, used by the list in the archive."""
+    ids = set(selected_ids(request.POST, 'document'))
+    folder_ids = selected_ids(request.POST, 'folder')
+    if not ids or not (folder_ids or request.POST.get('folder') == 'none'):
+        return HttpResponseBadRequest()
+    folder = get_object_or_404(Folder, id=folder_ids[0]) if folder_ids else None
+    documents = Document.objects.editable_by(request.user).filter(pk__in=ids)
+    # all or none
+    if documents.count() != len(ids):
+        raise PermissionDenied
+    # update() keeps the date of the document
+    documents.update(folder=folder)
+    return JsonResponse({'moved': len(ids)})
 
 
 @login_required
 def archive(request):
     """The page updates the list with the same URL while the user changes the filter."""
-    trash = request.GET.get('trash', '')
-    if trash == 'only':
+    # the trash is a view of its own with the same filter
+    trash = request.GET.get('trash') == 'only'
+    if trash:
         docs = Document.objects.trash_of(request.user)
-    elif trash == 'include':
-        docs = Document.objects.with_trash(request.user)
     else:
         docs = Document.objects.visible_to(request.user)
     search_text = request.GET.get('search', '')
@@ -251,7 +332,7 @@ def archive(request):
             Q(filename__icontains=word) |
             Q(notes__icontains=word)
         )
-    selected = {name: selected_ids(request, name) for name in ('status', 'doctype', 'person', 'tag')}
+    selected = {name: selected_ids(request.GET, name) for name in ('status', 'doctype', 'person', 'tag')}
     for name in ('status', 'doctype', 'person'):
         if selected[name]:
             docs = docs.filter(**{f'{name}__in': selected[name]})
@@ -259,9 +340,25 @@ def archive(request):
     for tag in selected['tag']:
         docs = docs.filter(tags=tag)
 
+    tree = get_tree()
+    folder = request.GET.get('folder', '')
+    folder_path = ''
+    if folder == 'none':
+        docs = docs.filter(folder=None)
+        folder_path = 'Ohne Ordner'
+    elif selected_ids(request.GET, 'folder'):
+        folder_id = selected_ids(request.GET, 'folder')[0]
+        docs = docs.filter(folder__in=subtree_ids(tree, folder_id))
+        folder_path = next((item.path for item in tree if item.pk == folder_id), 'Unbekannter Ordner')
+    else:
+        folder = ''
+
     count = docs.count()
     docs = docs.select_related('status', 'doctype', 'person', 'owner').prefetch_related('tags')
     docs = docs.order_by('-docdate', '-id')[:100]
+    paths = {item.pk: item.path for item in tree}
+    for doc in docs:
+        doc.folder_path = paths.get(doc.folder_id)
     return render(request, 'archive.html', {
         'docs': docs,
         'count': count,
@@ -269,6 +366,9 @@ def archive(request):
             pk__in=[doc.pk for doc in docs]).values_list('pk', flat=True)),
         'search_text': search_text,
         'trash': trash,
+        'folder': folder,
+        'folder_path': folder_path,
+        'folders': tree,
         'selected': selected,
         'tags': Tag.objects.order_by('tag'),
         'status_options': Status.objects.all(),
@@ -278,146 +378,118 @@ def archive(request):
     )
 
 
-def get_inbox_files():
-    # Define the directory path
-    directory_path = os.path.join(settings.MEDIA_ROOT, 'inbox')
+def manage_category(request, form_class, name, parameter, field, icon, title, new, change, delete):
+    """List, add, rename and delete folders, tags, document types or persons.
 
-    # Initialize a list to store file information
-    file_list = []
+    name is the field with the name, parameter the one of the filter in the
+    archive, field the one of the document.
+    """
+    model = form_class.Meta.model
+    hierarchical = model is Folder
+    form = form_class()
+    if request.method == 'POST':
+        # the search is part of the address and kept
+        response = redirect(request.get_full_path())
+        if 'delete' in request.POST:
+            obj = get_object_or_404(model, pk__in=selected_ids(request.POST, 'delete'))
+            if (obj.get_number_of_items or hierarchical and obj.subfolders.exists()
+                    or obj.pk in ArchiveTemplate.used_ids(model)):
+                messages.error(request, format_html('<b>{}</b> wird noch benutzt und wurde nicht gelöscht.', obj))
+            else:
+                obj.delete()
+            return response
+        obj = None
+        if 'save_edited' in request.POST:
+            obj = get_object_or_404(model, pk__in=selected_ids(request.POST, 'save_edited'))
+        form = form_class(request.POST, instance=obj)
+        if form.is_valid():
+            form.save()
+            return response
 
-    # Check if the directory exists
-    if os.path.exists(directory_path) and os.path.isdir(directory_path):
-        # List all files in the directory
-        files = os.listdir(directory_path)
+    # all documents, also those the user can't see or in the trash
+    numbers = dict(Document.objects.order_by().values_list(field).annotate(Count('pk')))
+    if hierarchical:
+        entries = get_tree()
+    else:
+        entries = sorted(model.objects.all(), key=sort_key)
+        for entry in entries:
+            entry.depth, entry.path, entry.has_children = 0, str(entry), False
+    used_in_templates = ArchiveTemplate.used_ids(model)
+    for entry in entries:
+        entry.number = numbers.get(entry.pk, 0)
+        entry.in_use = entry.number > 0 or entry.has_children or entry.pk in used_in_templates
+    return render(request, 'categories.html', {
+        'entries': entries,
+        'form': form,
+        'name_field': form[name],
+        'hierarchical': hierarchical,
+        'category': {
+            'parameter': parameter, 'icon': icon, 'title': title, 'new': new, 'change': change, 'delete': delete},
+    })
 
-        # Loop through the files and gather information
-        for file_name in files:
-            file_path = os.path.join(directory_path, file_name)
 
-            # Check if the path is a file (not a directory)
-            if os.path.isfile(file_path):
-                # Get file creation time (you can also use other attributes like modification time)
-                creation_time = os.path.getctime(file_path)
-
-                # Append file information to the list
-                file_list.append({
-                    'filename': file_name,
-                    'creation_time': datetime.datetime.fromtimestamp(creation_time),
-                })
-
-    # Render the template and pass the file_list data to it
-    return file_list
+@login_required
+def folders(request):
+    return manage_category(
+        request, FolderForm, 'name', 'folder', 'folder', 'bi-folder-fill', 'Ordner',
+        'Neuen Ordner erstellen', 'Ordner ändern', 'Ordner löschen')
 
 
 @login_required
 def tags(request):
-    tags = Tag.objects.all()
-    new_form = TagForm()
-    forms = []
-    for tag in tags:
-        forms.append(TagForm(instance=tag))
-
-    if request.method == 'POST':
-        if request.POST.get('save_new'):
-            new_form = TagForm(request.POST)
-            if new_form.is_valid():
-                new_form.save()
-                return redirect('tags')
-        if request.POST.get('save_edited'):
-            obj = Tag.objects.get(id=request.POST.get('save_edited'))
-            edited_form = TagForm(request.POST, instance=obj)
-            if edited_form.is_valid():
-                edited_form.save()
-                return redirect('tags')
-        if request.POST.get('delete'):
-            obj = Tag.objects.get(id=request.POST.get('delete'))
-            if obj.get_number_of_items == 0:
-                obj.delete()
-                return redirect('tags')
-
-    return render(request, "tags.html", {
-        'tags': tags,
-        'forms': forms,
-        'new_form': new_form,
-        }
-    )
+    return manage_category(
+        request, TagForm, 'tag', 'tag', 'tags', 'bi-tags-fill', 'Tags',
+        'Neuen Tag erstellen', 'Tag ändern', 'Tag löschen')
 
 
 @login_required
 def doctypes(request):
-    doctypes = Doctype.objects.all()
-    new_form = DoctypeForm()
-    forms = []
-    for doctype in doctypes:
-        forms.append(DoctypeForm(instance=doctype))
-
-    if request.method == 'POST':
-        if request.POST.get('save_new'):
-            new_form = DoctypeForm(request.POST)
-            if new_form.is_valid():
-                new_form.save()
-                return redirect('doctypes')
-        if request.POST.get('save_edited'):
-            obj = Doctype.objects.get(id=request.POST.get('save_edited'))
-            edited_form = DoctypeForm(request.POST, instance=obj)
-            if edited_form.is_valid():
-                edited_form.save()
-                return redirect('doctypes')
-        if request.POST.get('delete'):
-            obj = Doctype.objects.get(id=request.POST.get('delete'))
-            if obj.get_number_of_items == 0:
-                obj.delete()
-                return redirect('doctypes')
-
-    return render(request, "doctypes.html", {
-        'doctypes': doctypes,
-        'forms': forms,
-        'new_form': new_form,
-        }
-    )
+    return manage_category(
+        request, DoctypeForm, 'doctype', 'doctype', 'doctype', 'bi-file-earmark-text-fill', 'Dokumentenarten',
+        'Neue Dokumentenart erstellen', 'Dokumentenart ändern', 'Dokumentenart löschen')
 
 
 @login_required
 def persons(request):
-    persons = Person.objects.all()
-    new_form = PersonForm()
-    forms = []
-    for person in persons:
-        forms.append(PersonForm(instance=person))
-
-    if request.method == 'POST':
-        if request.POST.get('save_new'):
-            new_form = PersonForm(request.POST)
-            if new_form.is_valid():
-                new_form.save()
-                return redirect('persons')
-        if request.POST.get('save_edited'):
-            obj = Person.objects.get(id=request.POST.get('save_edited'))
-            edited_form = PersonForm(request.POST, instance=obj)
-            if edited_form.is_valid():
-                edited_form.save()
-                return redirect('persons')
-        if request.POST.get('delete'):
-            obj = Person.objects.get(id=request.POST.get('delete'))
-            if obj.get_number_of_items == 0:
-                obj.delete()
-                return redirect('persons')
-
-    return render(request, "persons.html", {
-        'persons': persons,
-        'forms': forms,
-        'new_form': new_form,
-        }
-    )
+    return manage_category(
+        request, PersonForm, 'person', 'person', 'person', 'bi-person-vcard-fill', 'Personen',
+        'Neue Person erstellen', 'Person ändern', 'Person löschen')
 
 
-def pdf_response(*path):
+@scaninput_required
+def archive_templates(request):
+    templates = sorted(ArchiveTemplate.objects.select_related(
+        'status', 'doctype', 'person').prefetch_related('persons', 'tags'), key=sort_key)
+    paths = {folder.pk: folder.path for folder in get_tree()}
+    for template in templates:
+        template.folder_path = paths.get(template.folder_id, '')
+    return render(request, 'archive_templates.html', {'templates': templates})
+
+
+@scaninput_required
+def edit_archive_template(request, id=None):
+    """Change a template, or add a new one without id."""
+    template = get_object_or_404(ArchiveTemplate, id=id) if id else ArchiveTemplate()
+    # the form changes the template, even if the new name is not valid
+    name = template.name
+    if id and 'delete' in request.POST:
+        template.delete()
+        messages.info(request, format_html('Die Vorlage <b>{}</b> wurde gelöscht.', name))
+        return redirect('archive_templates')
+    form = ArchiveTemplateForm(request.POST or None, instance=template)
+    if form.is_valid():
+        form.save()
+        return redirect('archive_templates')
+    return render(request, 'archive_template_form.html', {'form': form, 'name': name})
+
+
+def pdf_response(path):
     try:
-        file = open(safe_join(settings.MEDIA_ROOT, *path), 'rb')
-    except (OSError, SuspiciousFileOperation):
+        file = open(path, 'rb')
+    except OSError:
         raise Http404
     # always PDF, so that a browser never executes an uploaded HTML file
-    response = FileResponse(file, filename=path[-1], content_type='application/pdf')
+    response = FileResponse(file, filename=os.path.basename(path), content_type='application/pdf')
     # otherwise the browser could show the file after logging out
     response['Cache-Control'] = 'private, no-store'
     return response
@@ -437,20 +509,53 @@ def download(request, filefolder, filename):
     if not Document.objects.with_trash(request.user).filter(
             Q(filefolder=filefolder, filename=filename) | Q(pk__in=old_versions.values('docid'))).exists():
         raise Http404
-    return pdf_response('data', filefolder, filename)
-
-
-@scaninput_required
-@xframe_options_sameorigin
-def download_inbox(request, file):
-    if not is_plain_name(file):
+    try:
+        return pdf_response(safe_join(settings.MEDIA_ROOT, 'data', filefolder, filename))
+    except SuspiciousFileOperation:
         raise Http404
-    return pdf_response('inbox', file)
+
+
+@login_required
+def email_draft(request):
+    """Download an e-mail draft with one or more documents as attachments."""
+    ids = set(selected_ids(request.GET, 'document'))
+    documents = list(Document.objects.visible_to(request.user).filter(pk__in=ids).order_by('-docdate', '-id'))
+    # all or none
+    if not documents or len(documents) != len(ids):
+        raise Http404
+    try:
+        content = create_draft(documents)
+    except DraftTooLarge:
+        messages.error(request, 'Die ausgewählten Dateien sind zusammen zu groß für eine E-Mail.')
+        return redirect('archive')
+    except FileNotFoundError:
+        raise Http404
+    name = os.path.splitext(documents[0].filename)[0] if len(documents) == 1 else 'Dokumente'
+    response = HttpResponse(content, content_type='message/rfc822')
+    response['Content-Disposition'] = content_disposition_header(True, f'{name}.eml')
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@login_required
+@xframe_options_sameorigin
+def download_inbox(request, source, name):
+    return pdf_response(get_inbox_file_or_404(request, source, name).path)
 
 
 @login_required
 def thumbnail(request, id):
-    path = get_thumbnail(get_object_or_404(Document.objects.with_trash(request.user), id=id))
+    return thumbnail_response(request, get_thumbnail(
+        get_object_or_404(Document.objects.with_trash(request.user), id=id)))
+
+
+@login_required
+def thumbnail_inbox(request, source, name):
+    return thumbnail_response(
+        request, get_inbox_thumbnail(get_inbox_file_or_404(request, source, name).path))
+
+
+def thumbnail_response(request, path):
     if path is None:
         raise Http404
     # The browser may keep the image, but has to ask each time, so that the

@@ -8,7 +8,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from ocr.models import Doctype, Document, Person, Status, Tag
+from ocr.models import Doctype, Document, Folder, Person, Status, Tag
 
 # document type: (titles, lines, tags)
 DOCTYPES = {
@@ -119,6 +119,33 @@ GENERAL_TAGS = [
     'Standort Süd', 'Standort Mitte', '1. Quartal', '2. Quartal', '3. Quartal', '4. Quartal', 'Schulleitung',
     'Sekretariat', 'Hausmeister', 'Mensa', 'Sport', 'Musik', 'Physik', 'Chemie', 'Übersetzung']
 
+# document type: folder and subfolders, {year} is the year of the document
+FOLDERS = {
+    'Rechnung': 'Finanzen/Rechnungen/{year}',
+    'Mahnung': 'Finanzen/Mahnungen',
+    'Kontoauszug': 'Finanzen/Kontoauszüge/{year}',
+    'Spendenquittung': 'Finanzen/Spenden',
+    'Reisekosten': 'Finanzen/Reisekosten',
+    'Angebot': 'Einkauf/Angebote',
+    'Lieferschein': 'Einkauf/Lieferscheine',
+    'Vertrag': 'Verwaltung/Verträge',
+    'Kündigung': 'Verwaltung/Verträge/Kündigungen',
+    'Bescheid': 'Verwaltung/Bescheide',
+    'Versicherung': 'Verwaltung/Versicherungen',
+    'Dienstanweisung': 'Verwaltung/Dienstanweisungen',
+    'Bewerbung': 'Personal/Bewerbungen',
+    'Zeugnis': 'Personal/Zeugnisse',
+    'Antrag': 'Personal/Anträge',
+    'Protokoll': 'Schule/Protokolle',
+    'Bescheinigung': 'Schule/Bescheinigungen',
+    'Elternbrief': 'Schule/Eltern',
+    'Einladung': 'Schule/Veranstaltungen',
+    'Handbuch': 'Gebäude und Technik/Handbücher',
+    'Prüfbericht': 'Gebäude und Technik/Prüfberichte',
+    'Bauplan': 'Gebäude und Technik/Pläne',
+    'Inventarliste': 'Gebäude und Technik/Inventar',
+}
+
 FIRST_NAMES = [
     'Anna', 'Ayşe', 'Bernd', 'Björn', 'Carla', 'Claudia', 'Daniel', 'Dörte', 'Elif', 'Emil', 'Fatma', 'Frank',
     'Greta', 'Günter', 'Hanna', 'Henrik', 'Ines', 'Jörg', 'Jule', 'Karim', 'Katrin', 'Lars', 'Leonie', 'Małgorzata',
@@ -175,8 +202,18 @@ def make_pdf(title, lines):
     return pdf + b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objects) + 1, xref)
 
 
+def get_folder(doctype, year):
+    """The folder for a document, created if necessary. None if there is no suitable one."""
+    folder = None
+    for name in FOLDERS.get(doctype, '').format(year=year).split('/'):
+        if name:
+            folder = (Folder.objects.filter(name=name, parent=folder).first()
+                      or Folder.objects.create(name=name, parent=folder))
+    return folder
+
+
 class Command(BaseCommand):
-    help = 'Add invented documents, tags, persons and document types for testing. Never use it with real data.'
+    help = 'Add invented documents, folders, tags, persons and document types for testing. Never use it with real data.'
 
     def add_arguments(self, parser):
         parser.add_argument('--documents', type=int, default=250)
@@ -245,6 +282,8 @@ class Command(BaseCommand):
             '', 'Dieses Dokument ist frei erfunden und dient nur zum Testen.']
         document = Document(
             owner=owner, name=title, status=status, doctype=doctypes[doctype], person=person, docdate=docdate,
+            # some are left over to be sorted by hand
+            folder=get_folder(doctype, docdate.year) if random.random() < 0.8 else None,
             resubmission=date, text='\n'.join([title, *text]),
             notes=random.choice(NOTES) if random.random() < 0.25 else '')
         if number % 25 == 24:

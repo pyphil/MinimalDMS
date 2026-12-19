@@ -1,0 +1,182 @@
+{% extends 'base.html' %}
+{% block content %}
+<style>
+  #categories {
+    max-width: 850px;
+  }
+  #categories .list {
+    border: 1px solid #ced4da;
+    border-radius: 6px;
+    background-color: white;
+  }
+  #categories .entry {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid #e3e6e9;
+  }
+  #categories .entry:last-child {
+    border-bottom: none;
+  }
+  #categories .entry:hover {
+    background-color: #eef2f6;
+  }
+  #categories .name {
+    flex-grow: 1;
+    min-width: 0;
+    padding-left: calc(var(--depth) * 24px);
+  }
+</style>
+
+<div id="categories">
+  <div class="d-flex flex-wrap align-items-center justify-content-between">
+    <h3><i class="bi {{ category.icon }}"></i> {{ category.title }} <span class="badge bg-secondary fs-6 align-middle">{{ entries|length }}</span></h3>
+    <button type="button" class="btn btn-primary mb-2" data-bs-toggle="modal" data-bs-target="#editModal" data-new><i class="bi bi-plus-lg"></i> Hinzufügen</button>
+  </div>
+  {% if hierarchical %}
+    <p class="text-secondary">Ein Dokument liegt in höchstens einem Ordner. Die Namen der Ordner sehen alle Benutzer, die Dokumente darin nur, wer eine Berechtigung hat.</p>
+  {% endif %}
+
+  <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
+    <input type="search" class="form-control" style="max-width: 420px;" id="category_search" placeholder="{{ category.title }} durchsuchen …" aria-label="{{ category.title }} durchsuchen" value="{{ request.GET.search }}" autocomplete="off">
+    <div class="form-check mb-0">
+      <input type="checkbox" class="form-check-input" id="category_unused" autocomplete="off" {% if request.GET.unused %}checked{% endif %}>
+      <label class="form-check-label" for="category_unused">Nur unbenutzte</label>
+    </div>
+    <small class="text-secondary" id="category_number" role="status"></small>
+  </div>
+
+  <div class="list" role="list">
+    {% for entry in entries %}
+      <div class="entry" role="listitem" data-id="{{ entry.pk }}" data-text="{{ entry.path }}" data-parent="{{ entry.parent_id|default:'' }}" {% if not entry.in_use %}data-unused{% endif %}>
+        <div class="name text-break" style="--depth: {{ entry.depth }};"><i class="bi {{ category.icon }}" style="color: #557ca3;"></i> {{ entry }}</div>
+        {% if entry.number %}
+          <a class="badge custom-badge text-decoration-none" href="/?{{ category.parameter }}={{ entry.pk }}" title="Im Archiv anzeigen">{{ entry.number }} Dokument{{ entry.number|pluralize:"e" }}</a>
+        {% else %}
+          <span class="badge text-secondary">{% if entry.in_use %}0 Dokumente{% else %}unbenutzt{% endif %}</span>
+        {% endif %}
+        <div class="text-nowrap">
+          {% if hierarchical %}
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#editModal" data-new data-parent="{{ entry.pk }}" title="Unterordner hinzufügen" aria-label="Unterordner in {{ entry.path }} hinzufügen"><i class="bi bi-folder-plus"></i></button>
+          {% endif %}
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#editModal" data-id="{{ entry.pk }}" data-name="{{ entry }}" data-parent="{{ entry.parent_id|default:'' }}" title="Ändern" aria-label="{{ entry.path }} ändern"><i class="bi bi-pencil-fill"></i></button>
+          {% if entry.in_use %}
+            <span title="Löschen geht nur, wenn es nicht mehr benutzt wird, weder von Dokumenten{% if hierarchical %}, Unterordnern{% endif %} noch von Archivierungsvorlagen"><button type="button" class="btn btn-outline-secondary btn-sm" disabled aria-label="{{ entry.path }} löschen"><i class="bi bi-trash3"></i></button></span>
+          {% else %}
+            <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteModal" data-id="{{ entry.pk }}" data-name="{{ entry.path }}" title="Löschen" aria-label="{{ entry.path }} löschen"><i class="bi bi-trash3"></i></button>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+    <div class="entry d-none" id="nothing_found"><em>Nichts gefunden.</em></div>
+  </div>
+</div>
+
+<form method="post">
+  {% csrf_token %}
+  <div class="modal" id="editModal" tabindex="-1" aria-labelledby="editTitle">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="editTitle">{% if form.instance.pk %}{{ category.change }}{% else %}{{ category.new }}{% endif %}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+        </div>
+        <div class="modal-body">
+          <div id="form_errors">{% include 'form_errors.html' %}</div>
+          {% for field in form %}
+            <p><label for="{{ field.id_for_label }}">{{ field.label }}:</label> {{ field }}</p>
+          {% endfor %}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Abbrechen</button>
+          <button class="btn btn-primary" id="save_button" name="{% if form.instance.pk %}save_edited{% else %}save_new{% endif %}" value="{{ form.instance.pk|default:'save_new' }}">Speichern</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</form>
+
+<form method="post">
+  {% csrf_token %}
+  <div class="modal" id="deleteModal" tabindex="-1" aria-labelledby="deleteTitle">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="deleteTitle">{{ category.delete }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+        </div>
+        <div class="modal-body">
+          <p>Soll <strong id="delete_name"></strong> wirklich gelöscht werden?</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Abbrechen</button>
+          <button class="btn btn-danger" id="delete_button" name="delete">Löschen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</form>
+
+{% include "searchable_select.html" %}
+<script>
+  const categorySearch = document.getElementById('category_search');
+  const unusedOnly = document.getElementById('category_unused');
+  const entries = [...document.querySelectorAll('#categories [data-text]')];
+
+  function showEntries() {
+    const words = simplify(categorySearch.value).split(/\s+/).filter(Boolean);
+    const filtered = words.length > 0 || unusedOnly.checked;
+    const parents = new Set();
+    let number = 0;
+    // from below, so that the folders above a match are shown as well
+    for (const entry of [...entries].reverse()) {
+      const text = simplify(entry.dataset.text);
+      const match = words.every(word => text.includes(word)) && (!unusedOnly.checked || 'unused' in entry.dataset);
+      const onTheWay = parents.has(entry.dataset.id);
+      if (match) number++;
+      if (match || onTheWay) parents.add(entry.dataset.parent);
+      entry.classList.toggle('d-none', !match && !onTheWay);
+      entry.classList.toggle('opacity-50', !match && onTheWay);
+    }
+    document.getElementById('nothing_found').classList.toggle('d-none', number > 0);
+    document.getElementById('category_number').textContent = filtered ? `${number} von ${entries.length}` : '';
+    // the search is kept after saving, the forms are sent to the current address
+    const query = new URLSearchParams();
+    if (categorySearch.value.trim()) query.set('search', categorySearch.value.trim());
+    if (unusedOnly.checked) query.set('unused', '1');
+    history.replaceState(null, '', location.pathname + (query.toString() ? '?' + query : ''));
+  }
+  categorySearch.addEventListener('input', showEntries);
+  unusedOnly.addEventListener('change', showEntries);
+  showEntries();
+
+  const editModal = document.getElementById('editModal');
+  const nameField = document.getElementById('{{ name_field.id_for_label }}');
+  const parentField = document.getElementById('id_parent');
+  editModal.addEventListener('show.bs.modal', function (event) {
+    // opened by the script below to show the errors of the form
+    if (!event.relatedTarget) return;
+    const {id, name, parent = ''} = event.relatedTarget.dataset;
+    document.getElementById('editTitle').textContent = id ? '{{ category.change|escapejs }}' : '{{ category.new|escapejs }}';
+    document.getElementById('form_errors').replaceChildren();
+    // nothing found: probably this is what should be added
+    const missing = !document.getElementById('nothing_found').classList.contains('d-none') && !unusedOnly.checked;
+    nameField.value = id ? name : (missing ? categorySearch.value.trim() : '');
+    if (parentField) {
+      parentField.value = parent;
+      parentField.dispatchEvent(new Event('change'));
+    }
+    const save = document.getElementById('save_button');
+    save.name = id ? 'save_edited' : 'save_new';
+    save.value = id || 'save_new';
+  });
+  editModal.addEventListener('shown.bs.modal', () => nameField.focus());
+  document.getElementById('deleteModal').addEventListener('show.bs.modal', function (event) {
+    document.getElementById('delete_name').textContent = event.relatedTarget.dataset.name;
+    document.getElementById('delete_button').value = event.relatedTarget.dataset.id;
+  });
+  {% if form.errors %}new bootstrap.Modal(editModal).show();{% endif %}
+</script>
+
+{% endblock content %}

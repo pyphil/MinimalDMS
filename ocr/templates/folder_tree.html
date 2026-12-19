@@ -1,0 +1,166 @@
+{% comment %}
+The folders in the left column. Without JavaScript all folders are visible links.
+The archive adds the filter without reloading the page and drag and drop.
+{% endcomment %}
+{% with tree=folder_tree selected=request.GET.folder %}
+<style>
+  #folder_tree .folder {
+    display: flex;
+    align-items: center;
+    border-radius: 4px;
+    padding-left: calc(var(--depth) * 14px);
+  }
+  #folder_tree .folder:hover {
+    background-color: #eef2f6;
+  }
+  #folder_tree .folder.active {
+    background-color: #dbe5ee;
+    font-weight: bold;
+  }
+  #folder_tree .folder.drop-target {
+    background-color: #557ca3;
+    outline: 2px solid #557ca3;
+  }
+  #folder_tree .folder.drop-target * {
+    color: white !important;
+  }
+  #folder_tree .folder a {
+    flex-grow: 1;
+    min-width: 0;
+    padding: 3px 4px 3px 0;
+    color: #557ca3;
+    text-decoration: none;
+  }
+  #folder_tree .toggle, #folder_tree .no-toggle {
+    flex-shrink: 0;
+    width: 22px;
+    padding: 0;
+    color: #6c757d;
+    background: none;
+    border: none;
+  }
+  #folder_tree .toggle i {
+    display: inline-block;
+    font-size: 0.75em;
+  }
+  #folder_tree .toggle[aria-expanded="true"] i {
+    transform: rotate(90deg);
+  }
+  #folder_tree ul {
+    max-height: max(250px, calc(100vh - 600px));
+    overflow-y: auto;
+  }
+</style>
+<nav class="card mb-3 shadow p-2" id="folder_tree" aria-label="Ordner">
+  <div class="d-flex align-items-center justify-content-between px-1 mb-2">
+    <strong style="color: #557ca3;"><i class="bi bi-folder-fill"></i> Ordner</strong>
+    <a href="{% url 'folders' %}" class="link-secondary" title="Ordner verwalten" aria-label="Ordner verwalten"><i class="bi bi-gear-fill"></i></a>
+  </div>
+  {% if tree.folders %}
+    <input type="search" class="form-control form-control-sm mb-2" id="folder_search" placeholder="Ordner suchen …" aria-label="Ordner suchen" autocomplete="off">
+  {% endif %}
+  <ul class="list-unstyled mb-0 small">
+    <li class="folder {% if request.path == '/' and not selected and request.GET.trash != 'only' %}active{% endif %}" style="--depth: 0;" data-folder="">
+      <span class="no-toggle"></span>
+      <a href="/" draggable="false">Alle Dokumente</a>
+      <span class="badge text-secondary" data-number>{{ tree.all }}</span>
+    </li>
+    <li class="folder {% if selected == 'none' %}active{% endif %}" style="--depth: 0;" data-folder="none" data-drop data-path="Ohne Ordner">
+      <span class="no-toggle"></span>
+      <a href="/?folder=none" draggable="false"><em>Ohne Ordner</em></a>
+      <span class="badge text-secondary" data-number>{{ tree.without_folder }}</span>
+    </li>
+    {% for folder in tree.folders %}
+      <li class="folder {% if selected == folder.pk|stringformat:'d' %}active{% endif %}" style="--depth: {{ folder.depth }};" data-folder="{{ folder.pk }}" data-parent="{{ folder.parent_id|default:'' }}" data-drop data-path="{{ folder.path }}">
+        {% if folder.has_children %}
+          <button type="button" class="toggle" aria-expanded="true" aria-label="Unterordner von {{ folder.name }}"><i class="bi bi-chevron-right"></i></button>
+        {% else %}
+          <span class="no-toggle"></span>
+        {% endif %}
+        <a href="/?folder={{ folder.pk }}" class="text-truncate" title="{{ folder.path }}" draggable="false"><i class="bi bi-folder"></i> {{ folder.name }}</a>
+        <span class="badge text-secondary" data-number>{{ folder.number }}</span>
+      </li>
+    {% empty %}
+      <li class="px-1 mt-2"><em>Es gibt noch keine Ordner.</em></li>
+    {% endfor %}
+    <li class="px-4 py-1 text-secondary d-none" id="no_folder" role="status"><em>Nichts gefunden.</em></li>
+  </ul>
+</nav>
+<script>
+  const folderTree = (function () {
+    const tree = document.getElementById('folder_tree');
+    const search = document.getElementById('folder_search');
+    const rows = new Map([...tree.querySelectorAll('.folder')].map(row => [row.dataset.folder, row]));
+    const folders = [...rows.values()].filter(row => row.dataset.parent !== undefined);
+    const texts = new Map(folders.map(row => [row, simplify(row.dataset.path)]));
+
+    // which folders are open is remembered in this browser
+    let expanded = new Set();
+    try {
+      expanded = new Set(JSON.parse(localStorage.getItem('expandedFolders')) || []);
+    } catch (error) {}
+
+    function parents(row) {
+      const result = [];
+      while (row = rows.get(row.dataset.parent || undefined)) result.push(row);
+      return result;
+    }
+
+    function show() {
+      const words = simplify(search?.value || '').split(/\s+/).filter(Boolean);
+      const matches = new Set(words.length ? folders.filter(row => words.every(word => texts.get(row).includes(word))) : []);
+      const onTheWay = new Set([...matches].flatMap(parents));
+      for (const row of folders) {
+        const visible = words.length
+          ? matches.has(row) || onTheWay.has(row)
+          : parents(row).every(parent => expanded.has(parent.dataset.folder));
+        row.classList.toggle('d-none', !visible);
+        row.classList.toggle('opacity-50', words.length > 0 && !matches.has(row));
+        const toggle = row.querySelector('.toggle');
+        if (toggle) {
+          toggle.classList.toggle('invisible', words.length > 0);
+          toggle.setAttribute('aria-expanded', expanded.has(row.dataset.folder));
+        }
+      }
+      for (const name of ['', 'none']) rows.get(name).classList.toggle('d-none', words.length > 0);
+      document.getElementById('no_folder').classList.toggle('d-none', !words.length || matches.size > 0);
+      return matches;
+    }
+
+    function setExpanded(row, open) {
+      if (open) expanded.add(row.dataset.folder);
+      else expanded.delete(row.dataset.folder);
+      try {
+        localStorage.setItem('expandedFolders', JSON.stringify([...expanded].filter(id => rows.has(id))));
+      } catch (error) {}
+      show();
+    }
+
+    function select(id) {
+      for (const [name, row] of rows) {
+        row.classList.toggle('active', name === id);
+        row.querySelector('a').toggleAttribute('aria-current', name === id);
+      }
+      const row = rows.get(id);
+      if (row) parents(row).forEach(parent => setExpanded(parent, true));
+    }
+
+    tree.addEventListener('click', function (event) {
+      const toggle = event.target.closest('.toggle');
+      if (toggle) setExpanded(toggle.closest('.folder'), toggle.getAttribute('aria-expanded') !== 'true');
+    });
+    search?.addEventListener('input', show);
+    search?.addEventListener('keydown', function (event) {
+      // opens the first folder found
+      if (event.key === 'Enter') [...show()][0]?.querySelector('a').click();
+    });
+    show();
+    const active = tree.querySelector('.folder.active');
+    if (active) {
+      select(active.dataset.folder);
+      active.scrollIntoView({block: 'nearest'});
+    }
+    return {element: tree, rows, select, setExpanded};
+  })();
+</script>
+{% endwith %}

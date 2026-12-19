@@ -1,83 +1,164 @@
-{% extends 'base.html' %}  
+{% extends 'base.html' %}
 {% block content %}
-<h3><i class="bi bi-mailbox2">&ensp;</i>Inbox</h3>
+<h3><i class="bi bi-mailbox2">&ensp;</i>Inbox <span class="badge bg-secondary fs-6 align-middle" id="inbox_number">{{ inbox_files|length }}</span></h3>
 
-<form method="POST" enctype="multipart/form-data" id="inbox_form">
+<form id="upload_form" action="{% url 'upload' %}" class="mb-3">
   {% csrf_token %}
-  {% include 'form_errors.html' %}
-  <div class="row">
-    <div class="col">
-      <p><label for="id_name"><strong>Name/Bemerkung:</strong></label> {{ form.name }}</p>
-    </div>
-  </div>
-  
-  <div class="row">
-    <div class="col">
-      <p><label for="id_status"><strong>Status:</strong></label> {{ form.status }}</p>
-    </div>
-
-    <div class="col">
-      <p><label for="id_doctype"><strong>Dokumentenart:</strong></label> {{ form.doctype }}</p>
-    </div>
-
-    <div class="col">
-      <p><label for="id_docdate"><strong>Datum:</strong></label> {{ form.docdate }}</p>
-    </div>
-
-  </div>
-  
-  <div class="row">
-    <div class="col">
-      <p><label for="id_person"><strong>Person (optional):</strong></label> {{ form.person }}</p>
-    </div>
-  </div>
-
-  <div class="row">
-    <div class="col">
-      <label for="id_tags"><strong>Tags (optional):</strong></label>{{ form.tags }}
-    </div>
-  </div>
-
-
-  <div class="row mt-3 mb-4">
-    <div class="col">
-      <label><strong>Datei hochladen:</strong></label> {{ form.file }}
-    </div>
-  </div>
-
-  <div class="row mt-3 mb-4">
-    <div class="col">
-      <label><strong>Notizen: </strong></label> {{ form.notes }}
-    </div>
-  </div>
-  {% include 'permissions.html' %}
-  <button type="submit" onclick="spinner()" class="btn btn-primary">Speichern</button>
+  <input type="file" class="visually-hidden" id="upload_input" accept="application/pdf,.pdf" multiple autocomplete="off">
+  <label for="upload_input" id="drop_zone" class="rounded p-4 w-100 text-center">
+    <i class="bi bi-cloud-arrow-up fs-2 d-block"></i>
+    <strong>PDF-Dateien hierher ziehen</strong> oder <span class="text-decoration-underline">auswählen</span>
+    <small class="d-block text-secondary">Hochgeladene Dateien siehst nur du, bis du sie archivierst und freigibst.</small>
+  </label>
 </form>
+<div id="upload_progress" class="alert alert-light border py-2 d-none" role="status">
+  <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span> <span></span>
+</div>
+<div id="upload_errors" class="alert alert-danger py-2 d-none" role="alert"></div>
 
-<div class="spinner" style="display: none;">
-  <div class="spinner-border mb-2" style="display: block;">
-    <span class="visually-hidden">Loading...</span>
-  </div>
-  <i>Führe Texterkennung durch...</i>
+<div id="inbox_files">
+  {% for file in inbox_files %}
+    {% url 'inbox_file' file.source file.name as page %}
+    {% url 'thumbnail_inbox' file.source file.name as image %}
+    {% url 'download_inbox' file.source file.name as pdf %}
+    <div class="d-flex flex-wrap align-items-center gap-3 border rounded bg-white p-2 mb-2">
+      {% include 'thumbnail.html' with file=pdf title=file.name %}
+      <div class="flex-grow-1 text-break" style="min-width: 0; flex-basis: 180px;">
+        <a class="fw-bold text-decoration-none" style="color: #557ca3;" href="{{ page }}">{{ file.name }}</a>
+        <div class="small text-secondary">
+          {% if file.source == "upload" %}
+            <span class="badge text-bg-light border" title="Nur für dich sichtbar"><i class="bi bi-person-fill-lock"></i> Hochgeladen</span>
+          {% else %}
+            <span class="badge text-bg-light border" title="Sichtbar für alle, die Scans archivieren dürfen"><i class="bi bi-printer-fill"></i> Scan</span>
+          {% endif %}
+          {{ file.added|date:"d.m.y, H:i" }}
+        </div>
+      </div>
+      <div class="d-flex gap-2">
+        <a class="btn btn-secondary btn-sm" href="{{ page }}"><i class="bi bi-stack"></i> Archivieren</a>
+        {% if file.discardable %}
+          <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#discardModal" data-name="{{ file.name }}" data-url="{% url 'discard_inbox_file' file.source file.name %}" title="Löschen" aria-label="{{ file.name }} löschen"><i class="bi bi-trash3"></i></button>
+        {% endif %}
+      </div>
+    </div>
+  {% empty %}
+    <p><em>Die Inbox ist leer.</em></p>
+  {% endfor %}
 </div>
 
+{% include 'discard_modal.html' %}
 
+<style>
+  #drop_zone {
+    border: 2px dashed #adb5bd;
+    background-color: #f8f9fa;
+    cursor: pointer;
+  }
+  #drop_zone i {
+    color: #557ca3;
+  }
+  #drop_zone:hover, #upload_input:focus-visible + #drop_zone, .dragging #drop_zone {
+    border-color: #557ca3;
+    background-color: #e2e8ee;
+  }
+</style>
 <script>
-  function spinner() {
-    if (validateForm()) {
-      document.getElementsByClassName("spinner")[0].style.display = "block";
+{
+  const form = document.getElementById('upload_form');
+  const input = document.getElementById('upload_input');
+  const progress = document.getElementById('upload_progress');
+  const errors = document.getElementById('upload_errors');
+  let uploading = false;
+
+  async function upload(file) {
+    const data = new FormData();
+    data.append('file', file);
+    data.append('modified', file.lastModified);
+    data.append('csrfmiddlewaretoken', form.elements.csrfmiddlewaretoken.value);
+    let response;
+    try {
+      response = await fetch(form.action, {method: 'POST', body: data});
+    } catch {
+      throw new Error('Die Datei konnte nicht übertragen werden.');
     }
-  };
+    if (response.redirected) throw new Error('Du bist nicht mehr angemeldet.');
+    if (response.status === 413) throw new Error('Die Datei ist zu groß.');
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.url) throw new Error(result.error || 'Die Datei konnte nicht gespeichert werden.');
+    return result.url;
+  }
 
-  function hide_spinner() {
-      document.getElementsByClassName("spinner")[0].style.display = "none";
-  };
+  async function refresh() {
+    const response = await fetch(location.href);
+    if (!response.ok || response.redirected) return location.reload();
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    for (const id of ['inbox_files', 'inbox_number', 'inbox_count']) {
+      document.getElementById(id).replaceWith(page.getElementById(id));
+    }
+  }
 
-  function validateForm() {
-          var form = document.getElementById('inbox_form');
-          return form.checkValidity();
-  };
+  // one after the other, the web server limits the size of a request
+  async function uploadAll(files) {
+    if (uploading || !files.length) return;
+    uploading = true;
+    errors.classList.add('d-none');
+    errors.replaceChildren();
+    progress.classList.remove('d-none');
+    const urls = [];
+    for (const [index, file] of files.entries()) {
+      progress.lastElementChild.textContent = files.length > 1
+        ? `${index + 1} von ${files.length}: ${file.name} wird hochgeladen …` : `${file.name} wird hochgeladen …`;
+      try {
+        urls.push(await upload(file));
+      } catch (error) {
+        const line = document.createElement('div');
+        const name = document.createElement('strong');
+        name.textContent = file.name + ': ';
+        line.append(name, error.message);
+        errors.append(line);
+        errors.classList.remove('d-none');
+      }
+    }
+    // a single file can be archived right away
+    if (files.length === 1 && urls.length) return location.assign(urls[0]);
+    try {
+      if (urls.length) await refresh();
+    } finally {
+      progress.classList.add('d-none');
+      uploading = false;
+    }
+  }
+
+  input.addEventListener('change', function () {
+    const files = [...input.files];
+    // the same file can be chosen again
+    input.value = '';
+    uploadAll(files);
+  });
+
+  // the whole page accepts files, otherwise the browser would open a file which misses the box
+  const hasFiles = event => event.dataTransfer.types.includes('Files');
+  let depth = 0;
+  function mark(change) {
+    depth = change ? Math.max(0, depth + change) : 0;
+    document.body.classList.toggle('dragging', depth > 0);
+  }
+  document.addEventListener('dragenter', event => { if (hasFiles(event)) mark(1); });
+  document.addEventListener('dragleave', event => { if (hasFiles(event)) mark(-1); });
+  document.addEventListener('dragover', function (event) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = uploading ? 'none' : 'copy';
+  });
+  document.addEventListener('drop', function (event) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    mark(0);
+    uploadAll([...event.dataTransfer.files]);
+  });
+
+  // coming back with the back button after a single upload
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+}
 </script>
-
-{% include "searchable_select.html" %}
 {% endblock content %}

@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block content %}
+<div id="templates" style="max-width: 850px;">
+  <div class="d-flex flex-wrap align-items-center justify-content-between">
+    <h3><i class="bi bi-magic"></i> Archivierungsvorlagen <span class="badge bg-secondary fs-6 align-middle">{{ templates|length }}</span></h3>
+    <a class="btn btn-primary mb-2" href="{% url 'new_archive_template' %}"><i class="bi bi-plus-lg"></i> Hinzufügen</a>
+  </div>
+  <p class="text-secondary">Kommen bestimmte Schlagworte oder Personen in einer Datei vor, füllt die Vorlage beim Archivieren aus der Inbox die Felder aus. Passen mehrere Vorlagen, gilt die mit den meisten Treffern, die Tags werden zusammengefasst.</p>
+
+  {% if templates %}
+    <input type="search" class="form-control mb-2" style="max-width: 420px;" id="template_search" placeholder="Archivierungsvorlagen durchsuchen …" aria-label="Archivierungsvorlagen durchsuchen" autocomplete="off">
+  {% endif %}
+  {% for template in templates %}
+    <div class="border rounded bg-white p-2 px-3 mb-2 d-flex align-items-start gap-3" data-template>
+      <div class="flex-grow-1 text-break" style="min-width: 0;">
+        <a class="fw-bold text-decoration-none" style="color: #557ca3;" href="{% url 'edit_archive_template' template.id %}">{{ template.name }}</a>
+        <div class="small">
+          <span class="text-secondary">Wenn {% if template.match_all %}alles vorkommt{% else %}eines davon vorkommt{% endif %}:</span>
+          {% for keyword in template.keyword_list %}<span class="badge text-bg-light border text-wrap">{{ keyword }}</span> {% endfor %}
+          {% for person in template.persons.all %}<span class="badge text-bg-light border text-wrap"><i class="bi bi-person-vcard-fill"></i> {{ person }}</span> {% endfor %}
+        </div>
+        <div class="small">
+          <span class="text-secondary">Vorschlag:</span>
+          {% if template.status %}<span class="me-2"><i class="bi bi-stoplights-fill"></i> {{ template.status }}</span>{% endif %}
+          {% if template.doctype %}<span class="me-2"><i class="bi bi-file-earmark-text-fill"></i> {{ template.doctype }}</span>{% endif %}
+          {% if template.folder_path %}<span class="me-2"><i class="bi bi-folder-fill"></i> {{ template.folder_path }}</span>{% endif %}
+          {% if template.person %}<span class="me-2"><i class="bi bi-person-vcard-fill"></i> {{ template.person }}</span>{% elif template.persons.all %}<span class="me-2"><i class="bi bi-person-vcard-fill"></i> <em>gefundene Person</em></span>{% endif %}
+          {% for tag in template.tags.all %}<span class="badge bg-secondary">{{ tag }}</span> {% endfor %}
+        </div>
+      </div>
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'edit_archive_template' template.id %}" title="Ändern" aria-label="{{ template.name }} ändern"><i class="bi bi-pencil-fill"></i></a>
+    </div>
+  {% empty %}
+    <p><em>Es gibt noch keine Vorlagen.</em></p>
+  {% endfor %}
+  <p class="d-none" id="nothing_found"><em>Nichts gefunden.</em></p>
+</div>
+
+<script>
+  document.getElementById('template_search')?.addEventListener('input', function () {
+    const words = simplify(this.value).split(/\s+/).filter(Boolean);
+    let found = false;
+    for (const template of document.querySelectorAll('[data-template]')) {
+      const text = simplify(template.textContent);
+      const match = words.every(word => text.includes(word));
+      // d-flex has !important as well, so both classes change
+      template.classList.toggle('d-none', !match);
+      template.classList.toggle('d-flex', match);
+      found ||= match;
+    }
+    document.getElementById('nothing_found').classList.toggle('d-none', found);
+  });
+</script>
+{% endblock content %}

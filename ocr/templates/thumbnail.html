@@ -1,0 +1,7 @@
+{% comment %}
+Preview image of a PDF file, a click opens the preview.
+image: URL of the image, file: URL of the PDF file, title, large: for the pages of a single file
+{% endcomment %}
+<button type="button" class="thumbnail {% if large %}large{% endif %}" title="Vorschau" aria-label="Vorschau von {{ title }}" data-bs-toggle="modal" data-bs-target="#previewModal" data-preview-title="{{ title }}" data-preview-url="{{ file }}">
+  <img src="{{ image }}" alt="" loading="lazy" draggable="false" onerror="this.outerHTML='<i class=&quot;bi bi-file-earmark-pdf fs-2&quot;></i>'">
+</button>

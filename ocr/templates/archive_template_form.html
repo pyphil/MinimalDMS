@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+{% block content %}
+<h3><i class="bi bi-magic"></i> {% if name %}Archivierungsvorlage ändern{% else %}Neue Archivierungsvorlage erstellen{% endif %}</h3>
+
+<form method="post" style="max-width: 850px;">
+  {% csrf_token %}
+  {% include 'form_errors.html' %}
+  <p><label for="id_name"><strong>Name:</strong></label> {{ form.name }}</p>
+
+  <h5 class="mt-4">Wonach im Dokument gesucht wird</h5>
+  <div class="row">
+    <div class="col" style="min-width: min(100%, 300px);">
+      <label for="id_keywords"><strong>Schlagworte:</strong></label> {{ form.keywords }}
+      <div class="form-text" id="keywords_help">Eines pro Zeile, auch mehrere Wörter wie „Stadtwerke Musterstadt“. Gesucht werden ganze Wörter, ein * steht für beliebige Buchstaben: „Rechnung*“ findet auch „Rechnungsnummer“.</div>
+    </div>
+    <div class="col" style="min-width: min(100%, 300px);">
+      <label for="id_persons"><strong>Personen:</strong></label> {{ form.persons }}
+      <div class="form-text">„Becker, Lars“ wird auch als „Lars Becker“ gefunden.</div>
+      <p class="mt-3"><label for="id_match_all"><strong>Bedingung:</strong></label> {{ form.match_all }}</p>
+    </div>
+  </div>
+
+  <h5 class="mt-4">Was vorgeschlagen wird</h5>
+  <div class="row">
+    <div class="col" style="min-width: min(100%, 300px);">
+      <p><label for="id_status"><strong>Status:</strong></label> {{ form.status }}</p>
+      <p><label for="id_doctype"><strong>Dokumentenart:</strong></label> {{ form.doctype }}</p>
+      <p><label for="id_folder"><strong>Ordner:</strong></label> {{ form.folder }}</p>
+    </div>
+    <div class="col" style="min-width: min(100%, 300px);">
+      <label for="id_person"><strong>Person:</strong></label> {{ form.person }}
+      <div class="form-text mb-3">Ohne Auswahl wird die oben angegebene Person vorgeschlagen, die im Dokument vorkommt.</div>
+      <p><label for="id_tags"><strong>Tags:</strong></label> {{ form.tags }}</p>
+    </div>
+  </div>
+
+  <button class="btn btn-primary">Speichern</button>
+  <a class="btn btn-secondary" href="{% url 'archive_templates' %}">Abbrechen</a>
+  {% if name %}
+    <button type="button" class="btn btn-outline-danger ms-2" data-bs-toggle="modal" data-bs-target="#deleteModal"><i class="bi bi-trash3"></i> Löschen</button>
+  {% endif %}
+</form>
+
+{% if name %}
+<form method="post">
+  {% csrf_token %}
+  <div class="modal" id="deleteModal" tabindex="-1" aria-labelledby="deleteTitle">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="deleteTitle">Archivierungsvorlage löschen</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+        </div>
+        <div class="modal-body">
+          <p>Soll die Vorlage <strong>{{ name }}</strong> wirklich gelöscht werden? Bereits archivierte Dokumente ändern sich dadurch nicht.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Abbrechen</button>
+          <button class="btn btn-danger" name="delete" value="1">Löschen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</form>
+{% endif %}
+
+{% include "searchable_select.html" %}
+{% endblock content %}

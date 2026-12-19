@@ -1,0 +1,55 @@
+# First start:
+#   cp .env.example .env      and adjust it
+#   docker compose up -d --build
+# The app is then available at https://<name of the server>. This name has to be
+# in ALLOWED_HOSTS.
+#
+# Messages:  docker compose logs -f app
+# Update:    git pull && docker compose up -d --build
+# Backup:    the folders db, media and certs and the file .env
+
+services:
+  app:
+    build: .
+    image: minimaldms
+    restart: unless-stopped
+    env_file: .env
+    environment:  # take precedence over .env
+      DEBUG: "False"
+      BEHIND_HTTPS_PROXY: "True"
+      TESSERACT_CMD: ""
+    volumes:
+      # db has to be on a local disk, SQLite is not safe on network shares
+      - ./db:/app/db
+      - ./media:/app/media
+      - static:/app/static
+    # Only needed if the container can't find the domain controller by its name:
+    # extra_hosts:
+    #   - "dc1.example.local:192.0.2.10"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      start_interval: 2s
+    # Time to finish a running text recognition
+    stop_grace_period: 70s
+
+  nginx:
+    image: nginx:stable-trixie
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/start.sh:/start.sh:ro
+      - ./certs:/etc/nginx/certs
+      - static:/usr/share/nginx/static:ro
+    command: ["sh", "/start.sh"]
+
+volumes:
+  static:

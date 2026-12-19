@@ -18,7 +18,54 @@
     .custom-badge {
         background-color: #557ca3;
       }
+      .resubmission {
+        color: #557ca3;
+        background-color: white;
+        border: 1px solid #b9c9d8;
+      }
+      .resubmission:hover, .btn.resubmission.show {
+        color: white;
+        background-color: #557ca3;
+        border-color: #557ca3;
+      }
+      .thumbnail {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 64px;
+        height: 84px;
+        padding: 0;
+        overflow: hidden;
+        color: #557ca3;
+        background-color: white;
+        border: 1px solid #ced4da;
+        border-radius: 4px;
+      }
+      .thumbnail:hover {
+        border-color: #557ca3;
+      }
+      .thumbnail img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top;
+      }
+      .thumbnail.large {
+        width: 200px;
+        height: auto;
+        min-height: 120px;
+      }
+      .thumbnail.large img {
+        height: auto;
+      }
     </style>
+    <script>
+      // "muller" finds "Müller", "strauss" finds "Strauß", "yilmaz" finds "Yılmaz"
+      function simplify(text) {
+        return text.toLowerCase().replaceAll('ß', 'ss').replaceAll('ı', 'i').replaceAll('ł', 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      }
+    </script>
 </head>
 
 <div class="container-fluid">
@@ -51,41 +98,61 @@
             </div>
         </div>
         </div>
+        <div class="d-flex">
+            {% if waiting_accounts %}
+                <a class="btn btn-warning me-3" href="{% url 'admin:auth_user_changelist' %}?is_active__exact=0" title="Registrierungen warten auf Freischaltung"><i class="bi bi-person-plus-fill"></i> Registrierungen <span class="badge bg-dark">{{ waiting_accounts }}</span></a>
+            {% endif %}
+            {% if files %}
+            <div class="dropdown">
+                <button type="button" class="btn resubmission" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-alarm"></i> Wiedervorlage <span class="badge rounded-pill bg-danger ms-1">{{ files|length }}</span></button>
+                <ul class="dropdown-menu dropdown-menu-end shadow p-2" style="width: 360px; max-width: 90vw; max-height: 70vh; overflow-y: auto;">
+                    <li><h6 class="dropdown-header px-2">Fällige Dokumente</h6></li>
+                    {% for file in files %}
+                        <li><a class="dropdown-item rounded px-2 py-2 d-flex align-items-start gap-2 text-wrap" href="{% url 'edit' file.id %}">
+                            <i class="bi bi-file-earmark-text" style="color: #557ca3;"></i>
+                            <span class="text-break" style="min-width: 0;">{{ file.name }}<small class="d-block text-secondary">{{ file.resubmission_date|date:"d.m.y" }} · {% if not file.days %}heute fällig{% else %}<span class="text-danger">seit {{ file.days }} Tag{{ file.days|pluralize:"en" }} fällig</span>{% endif %}</small></span>
+                        </a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+        </div>
         </div>
     </nav>
 
     <div class="row">
-        <div class="col-1" style="width: 225px;">
+        <div class="col-1" style="width: 280px;">
             {% if user.is_authenticated %}
             <div class="card mb-3 shadow">
                 <ul class="nav flex-column">
                     <li class="nav-item">
-                    {% if perms.ocr.access_scaninput %}
-                    <a class="nav-link" aria-current="page" href="{% url 'scaninput' %}">
-                        {% if request.path == "/scaninput/" %}
-                            <i class="bi bi-box-arrow-in-right">&ensp;</i><strong>Scaninput</strong>
-                        {% else %}
-                            <i class="bi bi-box-arrow-in-right">&ensp;</i>Scaninput
-                        {% endif %}
-                    </a>
-                    {% endif %}
-                    <a class="nav-link active" aria-current="page" href="/inbox/">
-                        {% if request.path == "/inbox/" %}
-                            <i class="bi bi-mailbox2">&ensp;</i><strong>Inbox</strong>
-                        {% else %}
-                            <i class="bi bi-mailbox2">&ensp;</i>Inbox
-                        {% endif %}
-                    </a>
+                        {% with number=inbox_count %}
+                        <a class="nav-link d-flex align-items-center" href="{% url 'inbox' %}">
+                            <i class="bi bi-mailbox2">&ensp;</i>{% if "/inbox/" in request.path %}<strong>Inbox</strong>{% else %}Inbox{% endif %}
+                            <span class="badge bg-secondary ms-2 {% if not number %}d-none{% endif %}" id="inbox_count" title="Noch nicht archivierte Dateien">{{ number }}</span>
+                        </a>
+                        {% endwith %}
                     </li>
                     <li class="nav-item">
-                        {% if request.path == "/" %}
+                        {% if request.path == "/" and request.GET.trash != "only" %}
                             <a class="nav-link" href="/"><i class="bi bi-archive-fill">&ensp;</i><strong>Archiv</strong></a>
                         {% else %}
                         <a class="nav-link" href="/"><i class="bi bi-archive-fill">&ensp;</i>Archiv</a>
                         {% endif %}
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link" href="/?trash=only"><i class="bi bi-trash3-fill">&ensp;</i>Papierkorb</a>
+                        {% if request.path == "/" and request.GET.trash == "only" %}
+                            <a class="nav-link" style="color: darkred;" href="/?trash=only"><i class="bi bi-trash3-fill">&ensp;</i><strong>Papierkorb</strong></a>
+                        {% else %}
+                            <a class="nav-link" href="/?trash=only"><i class="bi bi-trash3-fill">&ensp;</i>Papierkorb</a>
+                        {% endif %}
+                    </li>
+                    <li class="nav-item">
+                        {% if request.path == "/folders/" %}
+                            <a class="nav-link" href="{% url 'folders' %}"><i class="bi bi-folder-fill">&ensp;</i><strong>Ordner</strong></a>
+                        {% else %}
+                            <a class="nav-link" href="{% url 'folders' %}"><i class="bi bi-folder-fill">&ensp;</i>Ordner</a>
+                        {% endif %}
                     </li>
                     <li class="nav-item">
                         {% if request.path == "/tags/" %}
@@ -108,9 +175,21 @@
                             <a class="nav-link" href="{% url 'persons' %}"><i class="bi bi-person-vcard-fill">&ensp;</i>Personen</a>
                         {% endif %}
                     </li>
+                    {% if perms.ocr.access_scaninput %}
+                    <li class="nav-item">
+                        {% if "/templates/" in request.path %}
+                            <a class="nav-link" href="{% url 'archive_templates' %}"><i class="bi bi-magic">&ensp;</i><strong>Archivierungsvorlagen</strong></a>
+                        {% else %}
+                            <a class="nav-link" href="{% url 'archive_templates' %}"><i class="bi bi-magic">&ensp;</i>Archivierungsvorlagen</a>
+                        {% endif %}
+                    </li>
+                    {% endif %}
                 </ul>
             </div>
+            {% include 'folder_tree.html' %}
             {% endif %}
+        </div>
+        <div class="col" style="min-width: min(100%, 480px);">
             {% if messages %}
                 {% for message in messages %}
                     <div class="alert alert-{% if message.level_tag == "error" %}danger{% else %}info{% endif %} alert-dismissible fade show" role="alert">
@@ -121,24 +200,6 @@
                     </div>
                 {% endfor %}
             {% endif %}
-            {% if waiting_accounts %}
-                <div class="alert alert-warning d-grid" role="alert">
-                    <small><strong><i class="bi bi-person-plus-fill"></i> Registrierungen</strong><br>
-                    Warten auf Freischaltung: {{ waiting_accounts }}<br>
-                    <a class="btn btn-light btn-sm d-grid mt-2" href="{% url 'admin:auth_user_changelist' %}?is_active__exact=0">Anzeigen</a></small>
-                </div>
-            {% endif %}
-            {% if files %}
-                {% for file in files %}
-                    <div class="alert alert-info d-grid" role="alert">
-                        <small><strong><i class="bi bi-alarm-fill"></i> Wiedervorlage</strong><br>
-                        <i>vom {{ file.resubmission_date|date:"d.m.y" }}:</i><br>
-                         <a class="btn btn-light btn-sm d-grid mt-2" href="{% url 'edit' file.id %}">{{ file.name }}</a></small>
-                    </div>
-                {% endfor %}
-            {% endif %}
-        </div>
-        <div class="col">  
             <div class="card mb-3 shadow">
                 <div class="card-body">
                 {% block content %}
@@ -151,6 +212,27 @@
 </div>
 
 {% if user.is_authenticated %}
+<script>
+    // Links with data-email download a draft for the mail program. Phones can't open
+    // it, but can share the files. Browsers only allow that with HTTPS.
+    document.addEventListener('click', async function (event) {
+        const link = event.target.closest('a[data-email][href]');
+        if (!link || !navigator.canShare || !matchMedia('(pointer: coarse)').matches) return;
+        if (!navigator.canShare({files: [new File([''], 'a.pdf', {type: 'application/pdf'})]})) return;
+        event.preventDefault();
+        try {
+            const files = await Promise.all(link.dataset.files.split(' ').map(async function (url) {
+                const response = await fetch(url);
+                if (!response.ok || response.redirected) throw new Error(response.status);
+                return new File([await response.blob()], decodeURIComponent(url.split('/').pop()), {type: 'application/pdf'});
+            }));
+            await navigator.share({files});
+        } catch (error) {
+            // AbortError: the user closed the dialog
+            if (error.name !== 'AbortError') location.assign(link.href);
+        }
+    });
+</script>
 <div class="modal fade" id="previewModal" tabindex="-1" aria-labelledby="previewTitle" aria-hidden="true">
     <div class="modal-dialog modal-xl">
         <div class="modal-content">

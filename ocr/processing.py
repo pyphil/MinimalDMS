@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytesseract
 from django.conf import settings
 from django.db import connection, transaction
-from pdf2image import convert_from_path
+from pdf2image import convert_from_bytes, convert_from_path
 from pypdf import PdfReader, PdfWriter
 
 from .models import Document, Version
@@ -102,8 +102,83 @@ def thumbnail_path(document):
 
 
 def get_thumbnail(document):
+    return create_thumbnail(document.path, thumbnail_path(document))
+
+
+def inbox_thumbnail_path(path):
+    # Files in the inbox can be replaced by others with the same name. Two users
+    # can have files with the same name, so the folder is part of the key.
+    status = os.stat(path)
+    name = os.path.relpath(path, settings.MEDIA_ROOT)
+    key = hashlib.sha256(f'{name}/{status.st_mtime_ns}/{status.st_size}'.encode()).hexdigest()
+    return os.path.join(settings.MEDIA_ROOT, 'thumbs', 'inbox', key + '.jpg')
+
+
+def get_inbox_thumbnail(path):
+    try:
+        return create_thumbnail(path, inbox_thumbnail_path(path))
+    except FileNotFoundError:
+        return None
+
+
+def read_inbox_text(path):
+    """Return the text of the first pages of a file in the inbox, None if it can't be read.
+
+    Scans without text have to be recognized, so the result is kept next to the preview image.
+    """
+    cache = os.path.splitext(inbox_thumbnail_path(path))[0] + '.txt'
+    try:
+        with open(cache, encoding='utf-8') as f:
+            return f.read()
+    except FileNotFoundError:
+        pass
+    try:
+        # not opened any longer than necessary, Windows can't archive an open file
+        with open(path, 'rb') as f:
+            content = f.read()
+        text = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(content)).pages[:20])
+        if not text.strip():
+            configure_tesseract()
+            images = convert_from_bytes(content, dpi=300, last_page=3, grayscale=True, timeout=60)
+            text = '\n'.join(pytesseract.image_to_string(image, lang='deu', timeout=60) for image in images)
+    except Exception:
+        logger.warning('No suggestions for %s', path, exc_info=True)
+        return None
+    # some PDF files contain characters which can't be saved
+    text = text.encode('utf-8', 'replace').decode('utf-8')
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    temporary = os.path.join(os.path.dirname(cache), f'{uuid4()}.tmp')
+    with open(temporary, 'w', encoding='utf-8') as f:
+        f.write(text)
+    try:
+        os.replace(temporary, cache)
+    except OSError:
+        remove_file(temporary)  # Windows: another request is reading it
+    return text
+
+
+def clean_inbox_thumbnails(paths):
+    """Remove the preview images and texts of files which are no longer in the inbox.
+
+    paths: the files of all users
+    """
+    directory = os.path.join(settings.MEDIA_ROOT, 'thumbs', 'inbox')
+    if not os.path.isdir(directory):
+        return
+    try:
+        needed = {os.path.splitext(os.path.basename(inbox_thumbnail_path(path)))[0] for path in paths}
+    except FileNotFoundError:
+        return  # has just been removed, next time
+    for name in os.listdir(directory):
+        if name.endswith(('.jpg', '.txt')) and os.path.splitext(name)[0] not in needed:
+            try:
+                remove_file(os.path.join(directory, name))
+            except OSError:
+                pass  # Windows: is being sent at the moment
+
+
+def create_thumbnail(path, thumbnail):
     """Return the path of a cached JPEG of the first page, None if impossible."""
-    thumbnail = thumbnail_path(document)
     directory = os.path.dirname(thumbnail)
     if os.path.isfile(thumbnail):
         return thumbnail
@@ -111,12 +186,12 @@ def get_thumbnail(document):
     temporary = os.path.join(directory, f'{uuid4()}.tmp')
     try:
         pages = convert_from_path(
-            document.path, first_page=1, last_page=1, size=(THUMBNAIL_WIDTH, None), timeout=20)
+            path, first_page=1, last_page=1, size=(THUMBNAIL_WIDTH, None), timeout=20)
         os.makedirs(directory, exist_ok=True)
         pages[0].convert('RGB').save(temporary, 'JPEG', quality=80)
         os.replace(temporary, thumbnail)
     except Exception:
-        logger.warning('No preview for document %s', document.pk, exc_info=True)
+        logger.warning('No preview for %s', path, exc_info=True)
         if os.path.exists(temporary):
             os.remove(temporary)
         # another request may have created it at the same time

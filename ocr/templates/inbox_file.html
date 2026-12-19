@@ -1,0 +1,153 @@
+{% extends 'base.html' %}
+{% block content %}
+{% url 'thumbnail_inbox' file.source file.name as image %}
+{% url 'download_inbox' file.source file.name as pdf %}
+<h3><i class="bi bi-mailbox2">&ensp;</i>Datei archivieren</h3>
+
+<form method="POST" id="inbox_form">
+  {% csrf_token %}
+  <p><a class="text-break badge bg-success me-2" href="{{ pdf }}">{{ file.name }}</a>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#previewModal" data-preview-title="{{ file.name }}" data-preview-url="{{ pdf }}"><i class="bi bi-eye"></i> Vorschau</button></p>
+  {% include 'form_errors.html' %}
+  {% if not form.is_bound %}
+    <div class="alert alert-light border py-2 small" id="suggestions" role="status" data-url="{% url 'suggest_inbox' file.source file.name %}">
+      <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span> Das Dokument wird gelesen, um Vorschläge zu machen …
+    </div>
+  {% endif %}
+  <div class="row">
+  <div class="col" style="min-width: min(100%, 480px);">
+  <div class="row">
+    <div class="col">
+      <p><label for="id_name"><strong>Name/Bemerkung</strong>:</label> {{ form.name }}</p>
+    </div>
+  </div>
+  
+  <div class="row">
+    <div class="col">
+      <p><label for="id_status"><strong>Status</strong>:</label> {{ form.status }}</p>
+    </div>
+
+    <div class="col">
+      <p><label for="id_doctype"><strong>Dokumentenart</strong>:</label> {{ form.doctype }}</p>
+    </div>
+
+    <div class="col">
+      <p><label for="id_docdate"><strong>Datum</strong>:</label> {{ form.docdate }}</p>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col">
+      <p><label for="id_folder"><strong>Ordner (optional):</strong></label> {{ form.folder }}</p>
+    </div>
+
+    <div class="col">
+      <p><label for="id_person"><strong>Person (optional):</strong></label> {{ form.person }}</p>
+    </div>
+
+  </div>
+  <div class="row">
+    <div class="col">
+      <label for="id_tags"><strong>Tags:</strong></label>{{ form.tags }}
+    </div>
+  </div>
+  </div>
+  <div class="col-auto mt-3 mb-3">
+    {% include 'thumbnail.html' with title=file.name file=pdf large=True %}
+  </div>
+  </div>
+ 
+  <div class="row mt-3 mb-4">
+    <div class="col">
+      <label><strong>Notizen: </strong></label> {{ form.notes }}
+    </div>
+  </div>
+  {% include 'permissions.html' %}
+  <div class="d-flex flex-wrap gap-2">
+    <button type="submit" name="save" value="1" onclick="spinner()" class="btn btn-primary">Speichern</button>
+    {% if others %}
+      <button type="submit" name="next" value="1" onclick="spinner()" class="btn btn-outline-primary" title="Speichern und die nächste Datei aus der Inbox öffnen">Speichern und nächste <span class="badge bg-secondary">{{ others }}</span></button>
+    {% endif %}
+    <a class="btn btn-outline-secondary" href="{% url 'inbox' %}">Zurück zur Inbox</a>
+    {% if discardable %}
+      <button type="button" class="btn btn-outline-danger ms-auto" data-bs-toggle="modal" data-bs-target="#discardModal" data-name="{{ file.name }}" data-url="{% url 'discard_inbox_file' file.source file.name %}"><i class="bi bi-trash3"></i> Löschen</button>
+    {% endif %}
+  </div>
+</form>
+
+<div class="spinner" style="display: none;">
+  <div class="spinner-border mb-2" style="display: block;">
+    <span class="visually-hidden">Loading...</span>
+  </div>
+  <i>Führe Texterkennung durch...</i>
+</div>
+
+
+<script>
+  function spinner() {
+    if (validateForm()) {
+      document.getElementsByClassName("spinner")[0].style.display = "block";
+    }
+  };
+
+  function hide_spinner() {
+      document.getElementsByClassName("spinner")[0].style.display = "none";
+  };
+
+  function validateForm() {
+          var form = document.getElementById('inbox_form');
+          return form.checkValidity();
+  };
+</script>
+
+{% if discardable %}{% include 'discard_modal.html' %}{% endif %}
+{% include "searchable_select.html" %}
+{% if not form.is_bound %}
+<script>
+  (async function () {
+    const form = document.getElementById('inbox_form');
+    const box = document.getElementById('suggestions');
+    const date = form.elements.docdate;
+
+    // only fill in what the user has not filled in meanwhile
+    function fill(name, value) {
+      const field = form.elements[name];
+      if (field.multiple) {
+        if (field.selectedOptions.length) return;
+        for (const option of field.options) option.selected = value.includes(Number(option.value));
+      } else {
+        if (field.value !== (field === date ? field.defaultValue : '')) return;
+        field.value = value;
+      }
+      field.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+
+    const fallback = 'vorgeschlagen ist das {% if file.source == "upload" %}Änderungsdatum{% else %}Erstellungsdatum{% endif %} der Datei.';
+    const lines = [];
+    try {
+      const response = await fetch(box.dataset.url);
+      if (!response.ok || response.redirected) throw new Error(response.status);
+      const data = await response.json();
+      for (const [name, value] of Object.entries(data.values)) fill(name, value);
+      if (data.date_context) lines.push(`Datum aus dem Dokument: „${data.date_context}“`);
+      else if (data.has_text) lines.push('Im Dokument wurde kein Datum gefunden, ' + fallback);
+      else lines.push('Im Dokument wurde kein Text erkannt, ' + fallback);
+      if (data.persons.length === 1) lines.push(`Person aus dem Dokument: ${data.persons[0]}`);
+      else if (data.persons.length) {
+        const more = data.persons.length > 5 ? ' …' : '';
+        lines.push(`Mehrere Personen gefunden, bitte auswählen: ${data.persons.slice(0, 5).join(' · ')}${more}`);
+      }
+      if (data.templates.length) lines.push(`Archivierungsvorlage${data.templates.length > 1 ? 'n' : ''}: ${data.templates.join(', ')}`);
+      else if (data.has_text) lines.push('Keine Archivierungsvorlage passt zu diesem Dokument.');
+    } catch (error) {
+      lines.push('Das Dokument konnte nicht gelesen werden, ' + fallback);
+    }
+    box.replaceChildren(...lines.map(function (line) {
+      const element = document.createElement('div');
+      element.textContent = line;
+      return element;
+    }));
+  })();
+</script>
+{% endif %}
+{% endblock content %}

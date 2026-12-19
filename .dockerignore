@@ -1,5 +1,13 @@
-db
+.git
 .venv
-media
-.env
+.vscode
 .claude
+**/__pycache__
+.env
+db
+media
+static
+certs
+nginx
+compose.yaml
+Dockerfile

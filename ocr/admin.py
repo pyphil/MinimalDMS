@@ -1,5 +1,6 @@
 from django.contrib import admin, messages
-from .models import Document, DocumentPermission, Tag, Status, Doctype, Version, Person
+from .forms import ArchiveTemplateForm, FolderForm
+from .models import ArchiveTemplate, Document, DocumentPermission, Folder, Tag, Status, Doctype, Version, Person
 from .processing import purge
 
 
@@ -42,10 +43,22 @@ class DocumentCustomAdmin(SuperuserOnlyAdmin):
     readonly_fields = ('deleted_at', 'deleted_by')
 
 
+class FolderAdmin(admin.ModelAdmin):
+    # prevents a folder from being moved into itself
+    form = FolderForm
+    list_display = ('name', 'parent')
+
+
+class ArchiveTemplateAdmin(admin.ModelAdmin):
+    form = ArchiveTemplateForm
+
+
 # Register your models here.
 admin.site.register(Document, DocumentCustomAdmin)
 admin.site.register(Status)
 admin.site.register(Doctype)
 admin.site.register(Person)
 admin.site.register(Tag)
+admin.site.register(Folder, FolderAdmin)
+admin.site.register(ArchiveTemplate, ArchiveTemplateAdmin)
 admin.site.register(Version, SuperuserOnlyAdmin)

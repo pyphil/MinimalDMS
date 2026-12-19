@@ -1,0 +1,29 @@
+{% comment %}
+Asks before a file in the inbox is deleted. The button needs data-url and data-name.
+{% endcomment %}
+<form method="POST" id="discard_form">
+  {% csrf_token %}
+  <div class="modal" id="discardModal" tabindex="-1" aria-labelledby="discardTitle">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="discardTitle">Datei löschen</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+        </div>
+        <div class="modal-body text-break">
+          Soll die Datei <strong id="discard_name"></strong> gelöscht werden, ohne sie zu archivieren? <strong>Das lässt sich nicht rückgängig machen.</strong>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Abbrechen</button>
+          <button type="submit" class="btn btn-danger">Endgültig löschen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</form>
+<script>
+  document.getElementById('discardModal').addEventListener('show.bs.modal', function (event) {
+    document.getElementById('discard_form').action = event.relatedTarget.dataset.url;
+    document.getElementById('discard_name').textContent = event.relatedTarget.dataset.name;
+  });
+</script>

@@ -2,46 +2,91 @@
 {% block content %}
 {% load i18n %}
 <style>
-  .mycol {
-    columns: 4;
-  }
-  .thumbnail {
+  .document {
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 64px;
-    height: 84px;
-    padding: 0;
-    overflow: hidden;
-    color: #557ca3;
-    background-color: white;
+    gap: 12px;
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    background-color: #fcfcfc;
     border: 1px solid #ced4da;
-    border-radius: 4px;
+    border-radius: 6px;
   }
-  .thumbnail:hover {
+  .document.movable {
+    cursor: grab;
+  }
+  .document:hover {
+    border-color: #557ca3;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  }
+  .document:has(input:checked) {
+    background-color: #e6eef5;
     border-color: #557ca3;
   }
-  .thumbnail img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: top;
+  .document.dragged {
+    opacity: 0.4;
+  }
+  /* three lines, spread over the height of the preview image */
+  .document .details, .document .facts {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-self: stretch;
+    gap: 4px;
+  }
+  .document .details {
+    flex-grow: 1;
+    min-width: 0;
+  }
+  .document .facts {
+    flex-shrink: 0;
+    width: 130px;
+  }
+  .document .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    min-height: 22px;
+  }
+  .document .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .document .details .badge {
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .document .details a.badge {
+    text-decoration: none;
+  }
+  .document .details a.badge:hover {
+    text-decoration: underline;
+  }
+  #drag_image {
+    position: absolute;
+    top: -200px;
+    max-width: 320px;
   }
 </style>
 
-<h3><i class="bi bi-archive-fill"> </i>{% trans "Archive" %}</h3>
+{% if trash %}
+  <h3 style="color: darkred;"><i class="bi bi-trash3-fill"></i> Papierkorb</h3>
+{% else %}
+  <h3><i class="bi bi-archive-fill"> </i>{% trans "Archive" %}</h3>
+{% endif %}
 
 <div id="upper">
 <form id="filter" role="search">
+  {% if trash %}<input type="hidden" name="trash" value="only">{% endif %}
+  <input type="hidden" name="folder" id="filter_folder" value="{{ folder }}" autocomplete="off">
   <label for="search" class="form-label">{% trans "Search for text in PDF files, remark, file name and notes:" %}</label>
   <div class="row">
     <div class="col">
       <input type="search" class="form-control form-control-lg" id="search" name="search" value="{{ search_text }}" autocomplete="off">
     </div>
-    <div class="col-auto">
-      <noscript><button type="submit" class="btn btn-lg btn-primary"><i class="bi bi-search"></i>&nbsp;{% trans "Search" %}</button></noscript>
-      <a href="/" id="reset" class="btn btn-lg btn-secondary" title="Filter zurücksetzen" aria-label="Filter zurücksetzen"><i class="bi bi-x-circle"></i></a>
-    </div>
+    <noscript class="col-auto"><button type="submit" class="btn btn-lg btn-primary"><i class="bi bi-search"></i>&nbsp;{% trans "Search" %}</button></noscript>
   </div>
   <div class="row mt-2 g-2">
     <div class="col" style="min-width: 150px;">
@@ -79,99 +124,104 @@
         {% endfor %}
       </select>
     </div>
-    <div class="col" style="min-width: 150px;">
-      <label for="filter_trash" class="form-label mb-0"><small><i class="bi bi-trash3-fill"></i> Papierkorb</small></label>
-      <select class="form-select" name="trash" id="filter_trash" autocomplete="off">
-        <option value="">Nicht anzeigen</option>
-        <option value="include" {% if trash == 'include' %}selected{% endif %}>Einbeziehen</option>
-        <option value="only" {% if trash == 'only' %}selected{% endif %}>Nur Papierkorb</option>
-      </select>
-    </div>
   </div>
 </form>
 </div>
 
 <div class="alert alert-danger mt-2 d-none" role="alert" id="filter_error">Die Ergebnisse konnten nicht geladen werden. Bitte versuche es noch einmal.</div>
 
-<div class="row mt-2" id="lower" style="overflow: auto;">
-  <div class="col" id="results">
-    <p class="mb-1" role="status"><small>{{ count }} Dokument{{ count|pluralize:"e" }}</small></p>
-    <table class="table">
-      <thead>
-        <tr>
-          <th scope="col" style="width: 80px;"></th>
-          <th scope="col" style="width: 20vw;">{% trans "Remark" %}</th>
-          <th scope="col">Tags</th>
-          <th scope="col">Status</th>
-          <th scope="col">{% trans "Date" %}</th>
-          <th scope="col">{% trans "Type" %}</th>
-          <th scope="col"></th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for doc in docs %}
-            {% if forloop.counter|divisibleby:2 %}
-            <tr class="table-secondary">
-            {% else %}
-            <tr class="table-light">
+{% if not trash %}
+<div class="d-flex flex-wrap align-items-center mt-3" id="selection_toolbar">
+  <div class="form-check me-3 mb-0">
+    <input class="form-check-input" type="checkbox" id="select_all" autocomplete="off">
+    <label class="form-check-label" for="select_all">Alle auswählen</label>
+  </div>
+  {% if folders %}
+  <div style="width: 300px;" class="me-2">
+    <label for="move_target" class="visually-hidden">Ausgewählte Dokumente verschieben nach</label>
+    <select class="form-select form-select-sm" id="move_target" autocomplete="off" data-searchable data-empty="Verschieben nach …" disabled>
+      <option value="">Verschieben nach …</option>
+      <option value="none">Ohne Ordner</option>
+      {% for folder in folders %}
+        <option value="{{ folder.pk }}">{{ folder.path }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <a class="btn btn-outline-secondary disabled" id="email_selected" data-email aria-disabled="true"><i class="bi bi-envelope-fill"></i> Per E-Mail senden</a>
+  <small class="text-secondary ms-3" id="selected_number" role="status"></small>
+</div>
+{% endif %}
+
+<div class="mt-2" id="lower" style="overflow: auto;">
+  <div id="results">
+    <p class="mb-1" role="status"><small>{{ count }} Dokument{{ count|pluralize:"e" }}{% if folder_path %} in <strong><i class="bi bi-folder2-open"></i> {{ folder_path }}</strong>{% endif %}</small></p>
+    {% for doc in docs %}
+      <article class="document {% if doc.id in editable %}movable{% endif %}" aria-label="{{ doc.name }}" data-document="{{ doc.id }}" data-folder="{{ doc.folder_id|default:'none' }}" {% if doc.id in editable %}draggable="true"{% endif %}>
+        <div style="width: 1.2em;">
+          {% if not doc.deleted_at %}<input type="checkbox" class="form-check-input" aria-label="{{ doc.name }} auswählen" autocomplete="off">{% endif %}
+        </div>
+        {% url 'thumbnail' doc.id as image %}
+        {% url 'download' doc.filefolder doc.filename as file %}
+        {% include 'thumbnail.html' with image=image|add:"?v="|add:doc.filefolder title=doc.name %}
+        <div class="details">
+          <div class="text-break"><strong>{{ doc.name }}</strong>{% if doc.notes %} <i class="bi bi-sticky-fill" style="color: rgb(46, 148, 97);" data-bs-html="true" data-bs-toggle="popover" data-bs-title="Notiz" data-bs-content="{{ doc.notes|linebreaksbr }}"></i>{% endif %}
+            {% if doc.deleted_at %}
+              <span class="badge bg-danger ms-2"><i class="bi bi-trash3-fill"></i> Im Papierkorb seit {{ doc.deleted_at|date:"d.m.y" }}</span>
             {% endif %}
-              <td rowspan="2" class="align-middle">
-                <button type="button" class="thumbnail" title="Vorschau" aria-label="Vorschau von {{ doc.name }}" data-bs-toggle="modal" data-bs-target="#previewModal" data-preview-title="{{ doc.name }}" data-preview-url="{% url 'download' doc.filefolder doc.filename %}">
-                  <img src="{% url 'thumbnail' doc.id %}?v={{ doc.filefolder|urlencode }}" alt="" loading="lazy" onerror="this.outerHTML='<i class=&quot;bi bi-file-earmark-pdf fs-2&quot;></i>'">
-                </button>
-              </td>
-              <td rowspan="2" class="align-middle" style="width: 20vw;">{{ doc.name }} {% if doc.notes %} <i class="bi bi-sticky-fill" style="color: rgb(46, 148, 97);" data-bs-html="true" data-bs-toggle="popover" data-bs-title="Notiz" data-bs-content="{{ doc.notes|linebreaksbr }}"></i>{% endif %}</td>
-              <td>
-                {% for tag in doc.tags.all %}  
-                <span class="badge bg-secondary mt-1">{{ tag }}</span>
-                {% endfor %}  
-              </td>
-              {% if doc.status.id == 2 %}
-                <td><div style="color: brown;"><i class="bi bi-circle"></i> {{ doc.status }}</div></td>
-              {% elif doc.status.id == 1 %}
-                <td><div style="color: rgb(22, 131, 87);"><i class="bi bi-check-circle"></i> {{ doc.status }}</div></td>
-              {% elif doc.status.id == 3 %}
-                <td><div style="color: rgb(227, 140, 0);"><i class="bi bi-alarm-fill"></i> {{ doc.status }}</div></td>
-              {% else %}
-                <td>{{ doc.status }}</td>
-              {% endif %}
-              <td>{{ doc.docdate|date:"d.m.y" }}</td>
-              <td>{{ doc.doctype }}</td>
-              <td rowspan="2" class="align-middle"><div class="text-end"><a href="{% url 'edit' doc.id %}?{{ request.GET.urlencode }}" aria-label="{{ doc.name }} {% if doc.id in editable %}bearbeiten{% else %}ansehen{% endif %}" class="btn btn-secondary btn-sm d-flex align-items-center" style="height: 32px; width: 32px;"><i class="bi {% if doc.id in editable %}bi-pencil-fill{% else %}bi-eye-fill{% endif %}"></i></a></div></td>
-            </tr>
-            {% if forloop.counter|divisibleby:2 %}
-            <tr class="table-secondary">
-            {% else %}
-            <tr class="table-light">
+            {% if doc.ocr_status == 'pending' %}
+              <span class="badge bg-info ms-2"><i class="bi bi-hourglass-split"></i> {{ doc.get_ocr_status_display }}</span>
+            {% elif doc.ocr_status == 'error' %}
+              <span class="badge bg-danger ms-2"><i class="bi bi-exclamation-triangle-fill"></i> {{ doc.get_ocr_status_display }}</span>
             {% endif %}
-              <td colspan="4"><i class="bi bi-file-text"> </i><a class="text-break badge custom-badge" href="{% url 'download' doc.filefolder doc.filename %}">{{ doc.filename }}</a>
-              <small>(Erstellt: {{ doc.date|date:"d.m.y, H:i" }})</small> 
-              {% if doc.person %}
-                &nbsp; &middot; &nbsp; <i class="bi bi-person-vcard-fill"></i> {{ doc.person }}
-              {% endif %}
-              {% if doc.owner and doc.owner != user %}
-                &nbsp; &middot; &nbsp; <small title="Besitzer"><i class="bi bi-person-circle"></i> {{ doc.owner }}</small>
-              {% endif %}
-              {% if doc.deleted_at %}
-                <span class="badge bg-danger ms-2"><i class="bi bi-trash3-fill"></i> Im Papierkorb seit {{ doc.deleted_at|date:"d.m.y" }}</span>
-              {% endif %}
-              {% if doc.ocr_status == 'pending' %}
-                <span class="badge bg-info ms-2"><i class="bi bi-hourglass-split"></i> {{ doc.get_ocr_status_display }}</span>
-              {% elif doc.ocr_status == 'error' %}
-                <span class="badge bg-danger ms-2"><i class="bi bi-exclamation-triangle-fill"></i> {{ doc.get_ocr_status_display }}</span>
-              {% endif %}
-              </td>
-            </tr>
-        {% empty %}
-            <tr><td colspan="7" class="text-center py-4"><em>Keine Dokumente gefunden.</em></td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+          </div>
+          <div class="small line">
+            <span><i class="bi bi-file-text"></i> <a class="text-break text-wrap text-start badge custom-badge" draggable="false" href="{% url 'download' doc.filefolder doc.filename %}">{{ doc.filename }}</a>
+              <span class="text-secondary">(Erstellt: {{ doc.date|date:"d.m.y, H:i" }})</span></span>
+            {% if doc.person %}<span title="Person"><i class="bi bi-person-vcard-fill"></i> {{ doc.person }}</span>{% endif %}
+            {% if doc.owner and doc.owner != user %}<span title="Besitzer"><i class="bi bi-person-circle"></i> {{ doc.owner }}</span>{% endif %}
+          </div>
+          <div class="small line">
+            {% if doc.folder_path %}<span title="Ordner"><i class="bi bi-folder"></i> {{ doc.folder_path }}</span>{% endif %}
+            {% if doc.tags.all %}
+              <div class="tags">{% for tag in doc.tags.all %}<span class="badge bg-secondary text-wrap text-break">{{ tag }}</span>{% endfor %}</div>
+            {% endif %}
+          </div>
+        </div>
+        <div class="facts small">
+          <div>{{ doc.docdate|date:"d.m.y" }}</div>
+          <div class="text-break">{{ doc.doctype }}</div>
+          {% if doc.status.id == 2 %}
+            <div style="color: brown;"><i class="bi bi-circle"></i> {{ doc.status }}</div>
+          {% elif doc.status.id == 1 %}
+            <div style="color: rgb(22, 131, 87);"><i class="bi bi-check-circle"></i> {{ doc.status }}</div>
+          {% elif doc.status.id == 3 %}
+            <div style="color: rgb(227, 140, 0);"><i class="bi bi-alarm-fill"></i> {{ doc.status }}</div>
+          {% else %}
+            <div>{{ doc.status }}</div>
+          {% endif %}
+        </div>
+        {% if not doc.deleted_at %}
+          <a href="{% url 'email_draft' %}?document={{ doc.id }}" draggable="false" class="btn btn-outline-secondary btn-sm" title="Per E-Mail senden" aria-label="{{ doc.name }} per E-Mail senden" data-email data-files="{% url 'download' doc.filefolder doc.filename %}"><i class="bi bi-envelope-fill"></i></a>
+        {% endif %}
+        <a href="{% url 'edit' doc.id %}?{{ request.GET.urlencode }}" draggable="false" aria-label="{{ doc.name }} {% if doc.id in editable %}bearbeiten{% else %}ansehen{% endif %}" class="btn btn-secondary btn-sm"><i class="bi {% if doc.id in editable %}bi-pencil-fill{% else %}bi-eye-fill{% endif %}"></i></a>
+      </article>
+    {% empty %}
+      <p class="text-center py-4"><em>{% if trash %}Keine Dokumente im Papierkorb gefunden.{% else %}Keine Dokumente gefunden.{% endif %}</em></p>
+    {% endfor %}
     {% if count > 100 %}
       <div class="text-center">
         <p><em>{% trans "The first 100 entries are shown. Customize your search to show more entries." %}</em></p>
       </div>
     {% endif %}
+  </div>
+</div>
+
+<div class="toast bg-white position-fixed bottom-0 end-0 m-3" style="z-index: 1100;" id="move_toast" role="status" data-bs-delay="10000">
+  <div class="d-flex align-items-center">
+    <div class="toast-body text-break"></div>
+    <button type="button" class="btn btn-outline-secondary btn-sm ms-auto me-2" id="move_undo">Rückgängig</button>
+    <button type="button" class="btn-close me-2" data-bs-dismiss="toast" aria-label="Schließen"></button>
   </div>
 </div>
 
@@ -211,6 +261,12 @@
         element => bootstrap.Popover.getInstance(element)?.dispose());
       results.innerHTML = page.getElementById('results').innerHTML;
       showPopovers();
+      showSelected();
+      // the numbers of documents in the folders
+      for (const [id, row] of folderTree.rows) {
+        const number = page.querySelector(`#folder_tree [data-folder="${id}"] [data-number]`);
+        if (number) row.querySelector('[data-number]').textContent = number.textContent;
+      }
       // the filter is kept when the page is reloaded
       history.replaceState(null, '', url);
       filterError.classList.add('d-none');
@@ -230,22 +286,191 @@
     event.preventDefault();
     updateResults();
   });
-  document.getElementById('reset').addEventListener('click', function (event) {
+
+  // --- Folders ---------------------------------------------------------------
+  const filterFolder = document.getElementById('filter_folder');
+  const selectAll = document.getElementById('select_all');
+  const moveTarget = document.getElementById('move_target');
+  const emailSelected = document.getElementById('email_selected');
+  const selectedNumber = document.getElementById('selected_number');
+  const toast = new bootstrap.Toast(document.getElementById('move_toast'));
+  const undo = document.getElementById('move_undo');
+
+  function selectFolder(id) {
+    filterFolder.value = id;
+    folderTree.select(id);
+  }
+
+  folderTree.element.addEventListener('click', function (event) {
+    const link = event.target.closest('.folder a');
+    // keep opening in a new tab, and leave the trash
+    if (!link || !selectAll || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
-    filter.querySelectorAll('select, input[type=search]').forEach(element => element.value = '');
-    // only updates the dropdowns, the filter listens to "input"
-    filter.querySelectorAll('select').forEach(element => element.dispatchEvent(new Event('change')));
+    selectFolder(link.closest('.folder').dataset.folder);
     updateResults();
+  });
+
+  function selectedDocuments() {
+    return [...results.querySelectorAll('.document:has(input:checked)')];
+  }
+
+  function showSelected() {
+    // nothing can be selected in the trash
+    if (!selectAll) return;
+    const documents = selectedDocuments();
+    const number = documents.length;
+    const movable = documents.every(element => element.classList.contains('movable'));
+    const all = results.querySelectorAll('.document input').length;
+    selectAll.checked = number > 0 && number === all;
+    selectAll.indeterminate = number > 0 && number < all;
+    selectAll.disabled = !all;
+    if (moveTarget) {
+      moveTarget.disabled = !number || !movable;
+      moveTarget.dispatchEvent(new Event('change'));
+    }
+    emailSelected.classList.toggle('disabled', !number);
+    emailSelected.setAttribute('aria-disabled', !number);
+    if (number) {
+      emailSelected.href = '{% url "email_draft" %}?' + new URLSearchParams(documents.map(element => ['document', element.dataset.document]));
+      emailSelected.dataset.files = documents.map(element => element.querySelector('[data-email]').dataset.files).join(' ');
+      selectedNumber.textContent = `${number} ausgewählt` + (moveTarget && !movable ? ' (nicht alle darfst du verschieben)' : '');
+    } else {
+      emailSelected.removeAttribute('href');
+      selectedNumber.textContent = moveTarget ? 'Dokumente auswählen oder direkt auf einen Ordner ziehen' : '';
+    }
+  }
+
+  results.addEventListener('change', showSelected);
+  results.addEventListener('click', function (event) {
+    // a click anywhere on a document selects it
+    const checkbox = event.target.closest('.document')?.querySelector('input');
+    if (!checkbox || event.target.closest('a, button, input, [data-bs-toggle]')) return;
+    checkbox.checked = !checkbox.checked;
+    showSelected();
+  });
+  selectAll?.addEventListener('change', function () {
+    results.querySelectorAll('.document input').forEach(checkbox => checkbox.checked = selectAll.checked);
+    showSelected();
+  });
+  moveTarget?.addEventListener('input', function () {
+    const folder = moveTarget.value;
+    moveTarget.value = '';
+    if (folder) moveDocuments(selectedDocuments(), folder);
+  });
+
+  async function sendMove(ids, folder) {
+    const data = new URLSearchParams({folder, csrfmiddlewaretoken: '{{ csrf_token }}'});
+    ids.forEach(id => data.append('document', id));
+    const response = await fetch('{% url "move_documents" %}', {method: 'POST', body: data});
+    // a redirect leads to the login page
+    if (!response.ok || response.redirected) throw new Error(response.status);
+  }
+
+  function showToast(text, undoAction) {
+    document.querySelector('#move_toast .toast-body').textContent = text;
+    undo.classList.toggle('d-none', !undoAction);
+    undo.onclick = undoAction;
+    toast.show();
+  }
+
+  async function moveDocuments(documents, folder) {
+    const path = folderTree.rows.get(folder).dataset.path;
+    documents = documents.filter(element => element.dataset.folder !== folder);
+    if (!documents.length) {
+      showToast(`Liegt bereits in „${path}“.`);
+      return;
+    }
+    // where the documents were before
+    const before = new Map();
+    for (const {dataset} of documents) {
+      before.set(dataset.folder, [...(before.get(dataset.folder) || []), dataset.document]);
+    }
+    const name = documents.length === 1 ? `„${documents[0].getAttribute('aria-label')}“` : `${documents.length} Dokumente`;
+    try {
+      await sendMove(documents.map(element => element.dataset.document), folder);
+      showToast(`${name} nach „${path}“ verschoben.`, async function () {
+        try {
+          for (const [folder, ids] of before) await sendMove(ids, folder);
+          showToast('Das Verschieben wurde rückgängig gemacht.');
+        } catch (error) {
+          showToast('Das Verschieben konnte nicht vollständig rückgängig gemacht werden.');
+        }
+        updateResults();
+      });
+    } catch (error) {
+      showToast('Das Verschieben hat nicht geklappt. Bitte lade die Seite neu und versuche es noch einmal.');
+    }
+    updateResults();
+  }
+
+  // --- Drag and drop ---------------------------------------------------------
+  let dragged = [], dropTarget = null, openTimer;
+
+  function setDropTarget(row) {
+    if (row === dropTarget) return;
+    clearTimeout(openTimer);
+    dropTarget?.classList.remove('drop-target');
+    dropTarget = row;
+    if (!row) return;
+    row.classList.add('drop-target');
+    // a closed folder opens after a moment
+    if (row.querySelector('.toggle[aria-expanded="false"]')) {
+      openTimer = setTimeout(() => folderTree.setExpanded(row, true), 700);
+    }
+  }
+
+  results.addEventListener('dragstart', function (event) {
+    const element = event.target.closest?.('.document.movable');
+    if (!element) return;
+    // a selected document takes the other selected ones along
+    const selected = selectedDocuments();
+    dragged = selected.includes(element) ? selected.filter(element => element.classList.contains('movable')) : [element];
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', dragged.map(element => element.getAttribute('aria-label')).join('\n'));
+    const image = document.createElement('div');
+    image.id = 'drag_image';
+    image.className = 'badge custom-badge fs-6 text-truncate';
+    image.textContent = dragged.length === 1 ? element.getAttribute('aria-label') : `${dragged.length} Dokumente`;
+    document.body.append(image);
+    event.dataTransfer.setDragImage(image, -12, -8);
+    setTimeout(() => {
+      image.remove();
+      dragged.forEach(element => element.classList.add('dragged'));
+    });
+  });
+  document.addEventListener('dragend', function () {
+    dragged.forEach(element => element.classList.remove('dragged'));
+    dragged = [];
+    setDropTarget(null);
+  });
+  folderTree.element.addEventListener('dragover', function (event) {
+    if (!dragged.length) return;
+    const row = event.target.closest('[data-drop]');
+    setDropTarget(row);
+    if (!row) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  });
+  folderTree.element.addEventListener('dragleave', function (event) {
+    if (!folderTree.element.contains(event.relatedTarget)) setDropTarget(null);
+  });
+  folderTree.element.addEventListener('drop', function (event) {
+    if (!dragged.length || !dropTarget) return;
+    event.preventDefault();
+    moveDocuments(dragged, dropTarget.dataset.folder);
   });
 
   function calculateHeight() {
     // the list fills the rest of the window
-    const height = window.innerHeight - document.getElementById('upper').clientHeight - 245;
-    document.getElementById('lower').style.height = Math.max(height, 300) + 'px';
+    const lower = document.getElementById('lower');
+    const top = lower.getBoundingClientRect().top + window.scrollY;
+    // 33 = padding (16), border (1) and margin (16) of the card: same gap as at the top
+    lower.style.height = Math.max(Math.floor(window.innerHeight - top) - 33, 300) + 'px';
   }
   window.addEventListener('resize', calculateHeight);
   calculateHeight();
   showPopovers();
+  showSelected();
 </script>
 
 {% endblock content %}

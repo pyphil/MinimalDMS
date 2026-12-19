@@ -29,11 +29,6 @@ data-badges: list the selected entries below, each with a button to remove it
 </style>
 <script>
 {
-  // "muller" finds "Müller", "strauss" finds "Strauß", "yilmaz" finds "Yılmaz"
-  function simplify(text) {
-    return text.toLowerCase().replaceAll('ß', 'ss').replaceAll('ı', 'i').replaceAll('ł', 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  }
-
   function makeSearchable(select) {
     const label = select.labels[0];
     const dropdown = document.createElement('div');
@@ -120,6 +115,7 @@ data-badges: list the selected entries below, each with a button to remove it
     }
 
     function showSelection() {
+      button.disabled = select.disabled;
       const selected = options.filter(option => option.selected);
       for (const {item, option} of items) {
         const active = option ? option.selected : !selected.length;
@@ -200,7 +196,6 @@ data-badges: list the selected entries below, each with a button to remove it
 
     select.classList.add('d-none');
     select.after(dropdown);
-    button.disabled = select.disabled;
     select.addEventListener('change', showSelection);
     // the browser may restore an earlier selection
     window.addEventListener('pageshow', showSelection);

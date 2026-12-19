@@ -1,27 +1,32 @@
-FROM phusion/passenger-full
+FROM python:3.12-slim-trixie
 
-# Set correct environment variables.
-ENV HOME /root
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
-# Use baseimage-docker's init process.
-CMD ["/sbin/my_init"]
+# Text recognition, preview images, translations and the login with Kerberos
+# (see LDAP_KERBEROS_REALM in .env.example)
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        tesseract-ocr tesseract-ocr-deu poppler-utils gettext \
+        krb5-user ldap-utils libsasl2-modules-gssapi-mit \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+RUN useradd --uid 1000 --create-home app
 
-RUN rm -f /etc/service/nginx/down
+WORKDIR /app
 
-RUN rm /etc/nginx/sites-enabled/default
-ADD webapp.conf /etc/nginx/sites-enabled/webapp.conf
-RUN mkdir /home/app/webapp
-COPY --chown=app:app . /home/app/webapp
-RUN apt update
-RUN apt install -y python3-pip tesseract-ocr-deu poppler-utils
-RUN pip install --upgrade pip
-RUN pip install -r /home/app/webapp/requirements.txt
-WORKDIR /home/app/webapp
-RUN mkdir -p tmp
-RUN mkdir -p media
-RUN mkdir -p db
-RUN mkdir -p /etc/my_init.d
-COPY entrypoint.sh /etc/my_init.d/entrypoint.sh
-RUN chmod +x /etc/my_init.d/entrypoint.sh
+# Separate step, so that changes of the code don't install all packages again
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+# The compiled translations are not in git
+RUN find locale -name '*.po' -execdir msgfmt -o django.mo {} \; \
+    && chmod +x entrypoint.sh
+
+EXPOSE 8000
+ENTRYPOINT ["/app/entrypoint.sh"]
+# One process, because the text recognition and SQLite don't need more. The
+# threads answer requests at the same time.
+CMD ["gunicorn", "minimalDMS.wsgi", "--bind=0.0.0.0:8000", "--workers=1", "--threads=8", \
+     "--timeout=120", "--graceful-timeout=60", "--worker-tmp-dir=/dev/shm", \
+     "--no-control-socket", "--access-logfile=-"]
