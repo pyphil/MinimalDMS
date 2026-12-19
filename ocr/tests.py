@@ -58,6 +58,7 @@ class DMSTestCase(TestCase):
         # independent of the .env of the developer
         settings = override_settings(
             MEDIA_ROOT=self.media, ALLOW_REGISTRATION=False, REGISTRATION_REQUIRES_APPROVAL=True,
+            SCANINPUT_FOR_ALL=False,
             LDAP_START_TLS=True, LDAP_CA_CERT_FILE=None, **self.ldap_settings)
         settings.enable()
         self.addCleanup(settings.disable)
@@ -656,6 +657,27 @@ class InboxTests(DMSTestCase):
         self.ben.groups.add(group)
         self.assertContains(self.other.get('/inbox/'), '/inbox/scan/a.pdf')
         self.assertRedirects(self.other.get('/scaninput/'), '/inbox/')
+
+    def test_scans_for_all(self):
+        self.make_scan()
+        upload = self.upload('Privat.pdf')
+        with override_settings(SCANINPUT_FOR_ALL=True):
+            page = self.other.get('/inbox/')
+            self.assertContains(page, 'scan.pdf')
+            self.assertNotContains(page, 'Privat.pdf')
+            response = self.other.get('/inbox/scan/scan.pdf/pdf')
+            self.assertTrue(b''.join(response.streaming_content).startswith(b'%PDF-'))
+            response.close()  # Windows can't move an open file
+            # still protected: uploads of others, deleting, the templates and visitors
+            self.assertRedirects(self.other.get(upload), '/inbox/')
+            self.assertEqual(self.other.get(upload + '/pdf').status_code, 404)
+            self.other.post('/inbox/scan/scan.pdf/discard')
+            self.assertTrue(os.path.exists(os.path.join(self.media, 'inbox', 'scan.pdf')))
+            self.assertEqual(self.other.get('/templates/').status_code, 403)
+            for url in ('/inbox/', '/inbox/scan/scan.pdf', '/inbox/scan/scan.pdf/pdf', '/inbox/scan/scan.pdf/thumbnail'):
+                self.assertIn('/accounts/login/', Client().get(url).url)
+            self.assertRedirects(self.other.post('/inbox/scan/scan.pdf', self.form_data()), '/')
+            self.assertEqual(Document.objects.get().owner, self.ben)
 
     def test_archive_scan(self):
         path = self.make_scan('scan 1.pdf')

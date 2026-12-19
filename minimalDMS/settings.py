@@ -158,6 +158,10 @@ ALLOW_REGISTRATION = env_bool('ALLOW_REGISTRATION', False)
 # New accounts can't log in until an administrator activates them
 REGISTRATION_REQUIRES_APPROVAL = env_bool('REGISTRATION_REQUIRES_APPROVAL', True)
 
+# Everybody who is logged in sees the scanned files in the inbox, otherwise only
+# users with the permission "access_scaninput"
+SCANINPUT_FOR_ALL = env_bool('SCANINPUT_FOR_ALL', False)
+
 # LDAP login, disabled as long as LDAP_SERVER_URI is empty
 LDAP_SERVER_URI = env('LDAP_SERVER_URI')
 LDAP_START_TLS = env_bool('LDAP_START_TLS', True)  # only used for ldap://, ldaps:// is always encrypted

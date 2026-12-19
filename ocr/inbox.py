@@ -1,6 +1,6 @@
 """Files which are waiting to be archived.
 
-media/inbox/ is filled by the scanner, everybody with the permission sees these files.
+media/inbox/ is filled by the scanner, see may_see_scans for who sees these files.
 media/uploads/<user id>/ contains what a user has uploaded, nobody else sees it.
 """
 import os
@@ -43,12 +43,16 @@ class InboxFile:
         return self.source == UPLOAD or user.is_superuser
 
 
+def may_see_scans(user):
+    return user.is_active and (settings.SCANINPUT_FOR_ALL or user.has_perm('ocr.access_scaninput'))
+
+
 def get_directory(source, user):
     if source == UPLOAD:
         return os.path.join(settings.MEDIA_ROOT, 'uploads', str(user.pk))
     if source != SCAN:
         raise Http404
-    if not user.has_perm('ocr.access_scaninput'):
+    if not may_see_scans(user):
         raise PermissionDenied
     return os.path.join(settings.MEDIA_ROOT, 'inbox')
 
@@ -62,7 +66,7 @@ def list_names(directory):
 
 
 def visible_directories(user):
-    sources = [UPLOAD, SCAN] if user.has_perm('ocr.access_scaninput') else [UPLOAD]
+    sources = [UPLOAD, SCAN] if may_see_scans(user) else [UPLOAD]
     return [(source, get_directory(source, user)) for source in sources]
 
 
