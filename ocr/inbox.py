@@ -29,10 +29,14 @@ class InboxFile:
         self.source = source
         self.name = name
         self.path = os.path.join(directory, name)
-        self.added = creation_time(self.path)
-        # An upload has just been created on the server. The browser knows when the
-        # original was changed, see save_upload.
-        self.date = datetime.fromtimestamp(os.stat(self.path).st_mtime) if source == UPLOAD else self.added
+        if source == UPLOAD:
+            status = os.stat(self.path)
+            # save_upload sets the modification time to the one of the original, which
+            # the browser knows. ctime is the time of the upload on every system.
+            self.added = datetime.fromtimestamp(status.st_ctime)
+            self.date = datetime.fromtimestamp(status.st_mtime)
+        else:
+            self.added = self.date = creation_time(self.path)
 
     def can_discard(self, user):
         """Only administrators delete files of others for good."""
