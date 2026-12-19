@@ -1,0 +1,211 @@
+{% comment %}
+Shows every <select data-searchable> above as dropdown with a search field. The
+<select> is hidden, but still holds the selection and is sent with the form.
+It needs a label and must not be required, because the browser could not show
+its message at a hidden field.
+data-empty: text if nothing is selected
+data-badges: list the selected entries below, each with a button to remove it
+{% endcomment %}
+<style>
+  .select-menu {
+    width: 100%;
+    min-width: 260px;
+  }
+  .select-menu .options {
+    max-height: 300px;
+    overflow-y: auto;
+  }
+  .select-menu .dropdown-item {
+    cursor: pointer;
+    white-space: normal;
+  }
+  .select-menu .dropdown-item.highlighted {
+    background-color: #e2e8ee;
+  }
+  .select-menu + div .btn-close {
+    width: 0.5em;
+    height: 0.5em;
+  }
+</style>
+<script>
+{
+  // "muller" finds "Müller", "strauss" finds "Strauß", "yilmaz" finds "Yılmaz"
+  function simplify(text) {
+    return text.toLowerCase().replaceAll('ß', 'ss').replaceAll('ı', 'i').replaceAll('ł', 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function makeSearchable(select) {
+    const label = select.labels[0];
+    const dropdown = document.createElement('div');
+    dropdown.className = 'dropdown';
+    dropdown.innerHTML = `
+      <button type="button" class="form-select text-start text-truncate" data-bs-toggle="dropdown" aria-expanded="false"></button>
+      <div class="dropdown-menu select-menu shadow p-2">
+        <input type="search" class="form-control form-control-sm mb-2" placeholder="Suchen …" autocomplete="off" role="combobox" aria-expanded="true" aria-autocomplete="list">
+        <div class="options" role="listbox"></div>
+        <div class="text-secondary px-3 py-1 d-none" role="status"><em>Nichts gefunden.</em></div>
+      </div>`;
+    const button = dropdown.querySelector('button');
+    const search = dropdown.querySelector('input');
+    const list = dropdown.querySelector('.options');
+    const nothingFound = dropdown.querySelector('[role=status]');
+    label.id = select.id + '_label';
+    button.id = select.id + '_button';
+    list.id = select.id + '_options';
+    label.htmlFor = button.id;
+    button.setAttribute('aria-labelledby', `${label.id} ${button.id}`);
+    search.setAttribute('aria-label', label.textContent.trim() + ' suchen');
+    search.setAttribute('aria-controls', list.id);
+    list.setAttribute('aria-labelledby', label.id);
+    if (select.multiple) {
+      // several entries can be chosen without opening the menu again
+      button.dataset.bsAutoClose = 'outside';
+      list.setAttribute('aria-multiselectable', 'true');
+    }
+
+    const options = [...select.options].filter(option => option.value);
+    const items = [null, ...options].map(function (option, index) {
+      const item = document.createElement('div');
+      item.className = 'dropdown-item rounded px-2 d-flex';
+      item.id = `${select.id}_option_${index}`;
+      item.setAttribute('role', 'option');
+      item.innerHTML = '<i class="bi bi-check-lg me-2" aria-hidden="true"></i><span class="text-break"></span>';
+      item.lastChild.textContent = option ? option.text : select.dataset.empty;
+      item.addEventListener('click', () => choose(item));
+      list.append(item);
+      return {item, option, text: option ? simplify(option.text) : ''};
+    });
+    let highlighted = null;
+
+    let badges = null;
+    if ('badges' in select.dataset) {
+      badges = document.createElement('div');
+      dropdown.append(badges);
+    }
+
+    function showBadges(selected) {
+      badges.replaceChildren(...selected.map(function (option) {
+        const badge = document.createElement('span');
+        badge.className = 'badge bg-secondary d-inline-flex align-items-center mt-2 me-1';
+        badge.textContent = option.text;
+        if (!select.disabled) {
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'btn-close btn-close-white ms-2';
+          remove.title = 'Entfernen';
+          remove.setAttribute('aria-label', option.text + ' entfernen');
+          remove.addEventListener('click', function () {
+            option.selected = false;
+            changed();
+            button.focus();
+          });
+          badge.append(remove);
+        }
+        return badge;
+      }));
+    }
+
+    function highlight(item) {
+      highlighted?.classList.remove('highlighted');
+      highlighted = item;
+      search.removeAttribute('aria-activedescendant');
+      if (!item) return;
+      item.classList.add('highlighted');
+      search.setAttribute('aria-activedescendant', item.id);
+      item.scrollIntoView({block: 'nearest'});
+    }
+
+    function visibleItems() {
+      return items.map(entry => entry.item).filter(item => !item.classList.contains('d-none'));
+    }
+
+    function showSelection() {
+      const selected = options.filter(option => option.selected);
+      for (const {item, option} of items) {
+        const active = option ? option.selected : !selected.length;
+        item.setAttribute('aria-selected', active);
+        item.firstChild.classList.toggle('invisible', !active);
+      }
+      const text = selected.map(option => option.text).join(', ');
+      if (badges) {
+        button.textContent = selected.length ? `${selected.length} ausgewählt` : select.dataset.empty;
+        showBadges(selected);
+      } else {
+        button.textContent = (selected.length > 1 ? `(${selected.length}) ` : '') + (text || select.dataset.empty);
+        button.title = text;
+      }
+    }
+
+    // the same events as if the user had changed the <select>
+    function changed() {
+      select.dispatchEvent(new Event('input', {bubbles: true}));
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+
+    function choose(item) {
+      const {option} = items.find(entry => entry.item === item);
+      if (!option) select.value = '';
+      else if (select.multiple) option.selected = !option.selected;
+      else select.value = option.value;
+      changed();
+      if (select.multiple) {
+        highlight(item);
+        search.select();
+        search.focus();
+      } else {
+        bootstrap.Dropdown.getOrCreateInstance(button).hide();
+        button.focus();
+      }
+    }
+
+    function showMatches() {
+      const words = simplify(search.value).split(/\s+/).filter(Boolean);
+      for (const {item, option, text} of items) {
+        const match = option ? words.every(word => text.includes(word)) : !words.length;
+        item.classList.toggle('d-none', !match);
+      }
+      const visible = visibleItems();
+      nothingFound.classList.toggle('d-none', visible.length > 0);
+      highlight(words.length ? visible[0] : null);
+    }
+
+    search.addEventListener('input', function (event) {
+      // this only filters the menu, the form has not changed
+      event.stopPropagation();
+      showMatches();
+    });
+    search.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (highlighted) choose(highlighted);
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const visible = visibleItems();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        const position = highlighted ? visible.indexOf(highlighted) + step : (step > 0 ? 0 : -1);
+        if (visible.length) highlight(visible.at(position % visible.length));
+      } else if (event.key === 'Tab') {
+        bootstrap.Dropdown.getOrCreateInstance(button).hide();
+      }
+    });
+    button.addEventListener('show.bs.dropdown', function () {
+      search.value = '';
+      showMatches();
+    });
+    button.addEventListener('shown.bs.dropdown', function () {
+      search.focus();
+      const selected = items.find(entry => entry.option?.selected);
+      if (selected) highlight(selected.item);
+    });
+
+    select.classList.add('d-none');
+    select.after(dropdown);
+    button.disabled = select.disabled;
+    select.addEventListener('change', showSelection);
+    // the browser may restore an earlier selection
+    window.addEventListener('pageshow', showSelection);
+    showSelection();
+  }
+  document.querySelectorAll('select[data-searchable]').forEach(makeSearchable);
+}
+</script>

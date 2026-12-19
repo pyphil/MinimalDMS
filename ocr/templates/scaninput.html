@@ -12,6 +12,7 @@
   <ul class="list-group">
   {% for file in inbox_files %}
     <li class="list-group-item"><a class="text-break badge bg-success me-2" href="{% url 'download_inbox' file.filename %}">{{ file.filename }}</a> {{ file.creation_time }} 
+      <button type="button" class="btn btn-outline-secondary btn-sm ms-2" data-bs-toggle="modal" data-bs-target="#previewModal" data-preview-title="{{ file.filename }}" data-preview-url="{% url 'download_inbox' file.filename %}"><i class="bi bi-eye"></i> Vorschau</button>
       <button class="btn btn-secondary btn-sm ms-2" name="inbox_file" value="{{ file.filename }}"><i class="bi bi-stack"></i> Archivieren</button>
     </li>
   {% endfor %}

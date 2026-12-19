@@ -1,3 +1,5 @@
 db
 .venv
 media
+.env
+.claude

@@ -13,20 +13,51 @@ https://docs.djangoproject.com/en/4.0/ref/settings/
 from pathlib import Path
 import os
 
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Configuration and secrets are in the file .env, see .env.example.
+# Real environment variables take precedence.
+load_dotenv(BASE_DIR / '.env', interpolate=False, encoding='utf-8-sig')
+
+
+def env(name, default=''):
+    return os.environ.get(name, '').strip() or default
+
+
+def env_bool(name, default):
+    value = env(name).lower()
+    if value in ('true', '1', 'yes', 'on'):
+        return True
+    if value in ('false', '0', 'no', 'off'):
+        return False
+    if value:
+        raise ImproperlyConfigured(f'{name} has to be True or False, not {value!r}')
+    return default
+
+
+def env_list(name, default=()):
+    return [item.strip() for item in env(name).split(',') if item.strip()] or list(default)
 
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/4.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-swa1^pgs^g(xa)ie+tj!)30di0_wi_&79!^vumjq#9prx1&#ed'
+SECRET_KEY = env('SECRET_KEY')
+if not SECRET_KEY:
+    raise ImproperlyConfigured('SECRET_KEY is missing. Copy .env.example to .env and set it there.')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = env_bool('DEBUG', False)
 
-ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = env_list('ALLOWED_HOSTS', ['localhost', '127.0.0.1', '[::1]'])
+
+# Needed behind a reverse proxy with HTTPS, e.g. https://dms.example.org
+CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
 
 
 # Application definition
@@ -104,6 +135,34 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
+AUTHENTICATION_BACKENDS = [
+    'django.contrib.auth.backends.ModelBackend',
+    'ocr.ldap_backend.LDAPBackend',
+]
+
+LOGIN_URL = 'login'
+LOGIN_REDIRECT_URL = 'archive'
+LOGOUT_REDIRECT_URL = 'login'
+
+# Let visitors create their own account
+ALLOW_REGISTRATION = env_bool('ALLOW_REGISTRATION', False)
+# New accounts can't log in until an administrator activates them
+REGISTRATION_REQUIRES_APPROVAL = env_bool('REGISTRATION_REQUIRES_APPROVAL', True)
+
+# LDAP login, disabled as long as LDAP_SERVER_URI is empty
+LDAP_SERVER_URI = env('LDAP_SERVER_URI')
+LDAP_START_TLS = env_bool('LDAP_START_TLS', True)  # only used for ldap://, ldaps:// is always encrypted
+LDAP_CA_CERT_FILE = env('LDAP_CA_CERT_FILE', None)
+LDAP_BIND_DN = env('LDAP_BIND_DN')
+LDAP_BIND_PASSWORD = env('LDAP_BIND_PASSWORD')
+LDAP_USER_DN_TEMPLATE = env('LDAP_USER_DN_TEMPLATE')
+LDAP_USER_SEARCH_BASE = env('LDAP_USER_SEARCH_BASE')
+LDAP_USER_FILTER = env('LDAP_USER_FILTER', '(uid={username})')
+LDAP_USERNAME_ATTRIBUTE = env('LDAP_USERNAME_ATTRIBUTE', 'uid')
+LDAP_REQUIRE_GROUP = env('LDAP_REQUIRE_GROUP')
+LDAP_ADMIN_GROUP = env('LDAP_ADMIN_GROUP')
+
+
 # Internationalization
 # https://docs.djangoproject.com/en/4.0/topics/i18n/
 
@@ -131,3 +190,6 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 # https://docs.djangoproject.com/en/4.0/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Full path of tesseract, None: search automatically
+TESSERACT_CMD = env('TESSERACT_CMD', None)

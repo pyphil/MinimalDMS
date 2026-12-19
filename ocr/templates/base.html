@@ -32,10 +32,21 @@
         <div class="collapse navbar-collapse" id="navbarNavAltMarkup">
             <div class="navbar-nav">
             {% if user.is_authenticated %}
-                <a class="btn btn-secondary shadow" href="/accounts/logout/"><i class="bi bi-person-circle"></i> Logout ({{ user.username }})</a>
+                <form method="post" action="{% url 'logout' %}" class="m-0">
+                    {% csrf_token %}
+                    <button class="btn btn-secondary shadow"><i class="bi bi-person-circle"></i> Logout ({{ user.username }})</button>
+                </form>
+                {% if user.has_usable_password %}
+                    <a class="btn btn-outline-secondary ms-3" href="{% url 'change_password' %}"><i class="bi bi-key-fill"></i> Passwort ändern</a>
+                {% endif %}
+                {% if user.is_staff %}
+                    <a class="btn btn-outline-secondary ms-3" href="{% url 'admin:index' %}"><i class="bi bi-gear-fill"></i> Verwaltung</a>
+                {% endif %}
             {% else %}
-                <a class="btn btn-secondary shadow" href="/accounts/login/?next={{ request.get_full_path|urlencode }}"><i class="bi bi-person-circle"></i> Login</a>
-                <a class="btn btn-secondary shadow ms-3" href="/accounts/register/"><i class="bi bi-caret-right-fill"></i> Registrieren</a>
+                <a class="btn btn-secondary shadow" href="{% url 'login' %}"><i class="bi bi-person-circle"></i> Login</a>
+                {% if allow_registration %}
+                    <a class="btn btn-secondary shadow ms-3" href="{% url 'register' %}"><i class="bi bi-caret-right-fill"></i> Registrieren</a>
+                {% endif %}
             {% endif %}
             </div>
         </div>
@@ -45,9 +56,11 @@
 
     <div class="row">
         <div class="col-1" style="width: 225px;">
+            {% if user.is_authenticated %}
             <div class="card mb-3 shadow">
                 <ul class="nav flex-column">
                     <li class="nav-item">
+                    {% if perms.ocr.access_scaninput %}
                     <a class="nav-link" aria-current="page" href="{% url 'scaninput' %}">
                         {% if request.path == "/scaninput/" %}
                             <i class="bi bi-box-arrow-in-right">&ensp;</i><strong>Scaninput</strong>
@@ -55,6 +68,7 @@
                             <i class="bi bi-box-arrow-in-right">&ensp;</i>Scaninput
                         {% endif %}
                     </a>
+                    {% endif %}
                     <a class="nav-link active" aria-current="page" href="/inbox/">
                         {% if request.path == "/inbox/" %}
                             <i class="bi bi-mailbox2">&ensp;</i><strong>Inbox</strong>
@@ -69,6 +83,9 @@
                         {% else %}
                         <a class="nav-link" href="/"><i class="bi bi-archive-fill">&ensp;</i>Archiv</a>
                         {% endif %}
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="/?trash=only"><i class="bi bi-trash3-fill">&ensp;</i>Papierkorb</a>
                     </li>
                     <li class="nav-item">
                         {% if request.path == "/tags/" %}
@@ -93,22 +110,30 @@
                     </li>
                 </ul>
             </div>
+            {% endif %}
             {% if messages %}
                 {% for message in messages %}
-                    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                    <div class="alert alert-{% if message.level_tag == "error" %}danger{% else %}info{% endif %} alert-dismissible fade show" role="alert">
                         <small>
-                            {{ message|safe }}
+                            {{ message }}
                             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                         </small>
                     </div>
                 {% endfor %}
+            {% endif %}
+            {% if waiting_accounts %}
+                <div class="alert alert-warning d-grid" role="alert">
+                    <small><strong><i class="bi bi-person-plus-fill"></i> Registrierungen</strong><br>
+                    Warten auf Freischaltung: {{ waiting_accounts }}<br>
+                    <a class="btn btn-light btn-sm d-grid mt-2" href="{% url 'admin:auth_user_changelist' %}?is_active__exact=0">Anzeigen</a></small>
+                </div>
             {% endif %}
             {% if files %}
                 {% for file in files %}
                     <div class="alert alert-info d-grid" role="alert">
                         <small><strong><i class="bi bi-alarm-fill"></i> Wiedervorlage</strong><br>
                         <i>vom {{ file.resubmission_date|date:"d.m.y" }}:</i><br>
-                         <a class="btn btn-light btn-sm d-grid mt-2" href="/archive/{{ file.id }}?current_status=&current_doctype=&search_text=">{{ file.name }}</a></small>
+                         <a class="btn btn-light btn-sm d-grid mt-2" href="{% url 'edit' file.id %}">{{ file.name }}</a></small>
                     </div>
                 {% endfor %}
             {% endif %}
@@ -124,3 +149,38 @@
         
     </div>
 </div>
+
+{% if user.is_authenticated %}
+<div class="modal fade" id="previewModal" tabindex="-1" aria-labelledby="previewTitle" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title text-break" id="previewTitle"></h5>
+                <a class="btn btn-outline-secondary btn-sm ms-3" id="previewLink" target="_blank"><i class="bi bi-box-arrow-up-right"></i> In neuem Tab öffnen</a>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+            </div>
+            <div id="previewFrame" style="height: 78vh;"></div>
+        </div>
+    </div>
+</div>
+<script>
+    // Any element with data-preview-url opens the PDF in the modal
+    const previewModal = document.getElementById('previewModal');
+    previewModal.addEventListener('show.bs.modal', function (event) {
+        const source = event.relatedTarget.dataset;
+        document.getElementById('previewTitle').textContent = source.previewTitle;
+        document.getElementById('previewLink').href = source.previewUrl;
+    });
+    // The PDF viewer stays empty if it is loaded during the animation
+    previewModal.addEventListener('shown.bs.modal', function (event) {
+        const frame = document.createElement('iframe');
+        frame.title = 'PDF-Vorschau';
+        frame.className = 'w-100 h-100';
+        frame.src = event.relatedTarget.dataset.previewUrl + '#navpanes=0';
+        document.getElementById('previewFrame').replaceChildren(frame);
+    });
+    previewModal.addEventListener('hidden.bs.modal', function () {
+        document.getElementById('previewFrame').replaceChildren();
+    });
+</script>
+{% endif %}

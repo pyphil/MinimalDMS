@@ -1,0 +1,43 @@
+<div class="mt-3 mb-4">
+  <strong><i class="bi bi-shield-lock-fill"></i> Berechtigungen</strong>
+  <div class="form-text mb-2">Besitzer und Administratoren haben immer Zugriff, alle anderen nur, wenn sie hier ausgewählt sind.</div>
+  {% if permission_form.errors %}
+    <div class="alert alert-danger" role="alert">Die Berechtigungen sind ungültig. Bitte lade die Seite neu.</div>
+  {% endif %}
+  {% if permission_form.fields.owner %}
+    <p style="max-width: 500px;"><label for="{{ permission_form.owner.id_for_label }}">Besitzer:</label> {{ permission_form.owner }}</p>
+  {% endif %}
+  {% if permission_form.subjects %}
+    <input type="search" class="form-control form-control-sm mb-2" style="max-width: 500px;" id="permission_search" placeholder="Benutzer oder Gruppe suchen" aria-label="Benutzer oder Gruppe suchen">
+    <div class="border rounded" style="max-width: 500px; max-height: 260px; overflow-y: auto;" id="permission_list">
+      {% for field in permission_form.group_fields %}
+        <div class="d-flex align-items-center justify-content-between px-2 py-1 border-bottom" data-permission-row>
+          <label class="text-break me-2" for="{{ field.id_for_label }}"><i class="bi bi-people-fill" title="Gruppe"></i> {{ field.label }}</label>
+          <div style="width: 190px; flex-shrink: 0;">{{ field }}</div>
+        </div>
+      {% endfor %}
+      {% for field in permission_form.user_fields %}
+        <div class="d-flex align-items-center justify-content-between px-2 py-1 border-bottom" data-permission-row>
+          <label class="text-break me-2" for="{{ field.id_for_label }}"><i class="bi bi-person-fill" title="Benutzer"></i> {{ field.label }}</label>
+          <div style="width: 190px; flex-shrink: 0;">{{ field }}</div>
+        </div>
+      {% endfor %}
+    </div>
+    <script>
+      document.getElementById('permission_search').addEventListener('input', function () {
+        const text = this.value.trim().toLowerCase();
+        for (const row of document.querySelectorAll('[data-permission-row]')) {
+          const matches = row.querySelector('label').textContent.toLowerCase().includes(text);
+          row.classList.toggle('d-flex', matches);
+          row.classList.toggle('d-none', !matches);
+        }
+      });
+      // Enter would save the whole form
+      document.getElementById('permission_search').addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') event.preventDefault();
+      });
+    </script>
+  {% else %}
+    <p><em>Es gibt noch keine anderen Benutzer oder Gruppen.</em></p>
+  {% endif %}
+</div>

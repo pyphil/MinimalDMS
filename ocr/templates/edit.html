@@ -1,16 +1,27 @@
 {% extends 'base.html' %}  
 {% block content %}
-<style>
-  .mycol {
-  columns: 4;
-}
-</style>
 
+<h3>{% if can_edit %}Eigenschaften bearbeiten{% else %}Eigenschaften{% endif %}</h3>
+<p>Besitzer: {% if doc.owner %}{{ doc.owner.get_full_name|default:doc.owner.username }}{% else %}- keiner -{% endif %}
+  {% if not can_edit and not doc.deleted_at %}<span class="badge bg-secondary ms-2"><i class="bi bi-eye"></i> Nur Lesezugriff</span>{% endif %}</p>
 
-<h3>Eigenschaften bearbeiten</h3>
+{% if doc.deleted_at %}
+<div class="alert alert-danger" role="alert">
+  <p><i class="bi bi-trash3-fill"></i> <strong>Im Papierkorb</strong> seit {{ doc.deleted_at|date:"d.m.y, H:i" }}{% if doc.deleted_by %}, gelöscht von {{ doc.deleted_by.get_full_name|default:doc.deleted_by.username }}{% endif %}.
+  Nur Besitzer und Administratoren sehen dieses Dokument. Zum Bearbeiten muss es wiederhergestellt werden.</p>
+  <form method="POST" action="{% url 'restore' doc.id %}?{{ request.GET.urlencode }}" class="d-inline">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-primary"><i class="bi bi-arrow-counterclockwise"></i> Wiederherstellen</button>
+  </form>
+  {% if user.is_superuser %}
+    <button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#deleteModal"><i class="bi bi-x-lg"></i> Endgültig löschen</button>
+  {% endif %}
+</div>
+{% endif %}
 
 <form method="POST" enctype="multipart/form-data">
   {% csrf_token %}
+  {% include 'form_errors.html' %}
   <div class="row">
     <div class="col">
       <p><label for="id_name"><strong>Name/Bemerkung:</strong></label> {{ form.name }}</p>
@@ -45,14 +56,17 @@
 
   <div class="row">
     <div class="col">
-      <label><strong>Tags:</strong></label>{{ form.tags }}
+      <label for="id_tags"><strong>Tags:</strong></label>{{ form.tags }}
     </div>
   </div>
  
   <div class="row mt-3">
     <div class="col">
-      <strong>Aktuelle Datei: </strong><i class="bi bi-file-text"> </i><a class="text-break badge custom-badge" href="{% url 'download' form.instance.filefolder form.instance.filename %}">{{ filename }}</a><br>
-      vom {{ date|date:"d.m.y, H:i" }}
+      <strong>Aktuelle Datei: </strong><i class="bi bi-file-text"> </i><a class="text-break badge custom-badge" href="{% url 'download' form.instance.filefolder form.instance.filename %}">{{ filename }}</a>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#previewModal" data-preview-title="{{ doc.name }}" data-preview-url="{% url 'download' doc.filefolder filename %}"><i class="bi bi-eye"></i> Vorschau</button><br>
+      vom {{ date|date:"d.m.y, H:i" }}<br>
+      {{ doc.get_ocr_status_display }}
+      {% if can_edit %}<button type="submit" form="ocr_form" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-repeat"></i> Texterkennung wiederholen</button>{% endif %}
     </div>
   </div>
 
@@ -69,11 +83,13 @@
     </div>
   </div>
 
+  {% if can_edit %}
   <div class="row mt-3 mb-4">
     <div class="col">
-      <label><strong>Neue Version hochladen: </strong>:</label> {{ form.file }}
+      <label for="id_file"><strong>Neue Version hochladen: </strong></label> {{ form.file }}
     </div>
   </div>
+  {% endif %}
 
   <div class="row mt-3 mb-4">
     <div class="col">
@@ -81,12 +97,45 @@
     </div>
   </div>
 
-  <button type="submit" onclick="spinner()" class="btn btn-primary">Speichern</button>
-</form>
+  {% if permission_form %}{% include 'permissions.html' %}{% endif %}
 
-  <div class="spinner-border" style="display: none;">
-    <span class="visually-hidden">Loading...</span>
+  {% if can_edit %}
+    <button type="submit" class="btn btn-primary">Speichern</button>
+    {% if can_manage %}
+      <button type="button" class="btn btn-outline-danger ms-2" data-bs-toggle="modal" data-bs-target="#deleteModal"><i class="bi bi-trash3"></i> Löschen</button>
+    {% endif %}
+  {% else %}
+    <a class="btn btn-secondary" href="/?{{ request.GET.urlencode }}">Zurück</a>
+  {% endif %}
+</form>
+{% if can_edit %}<form method="POST" action="{% url 'repeat_ocr' doc.id %}" id="ocr_form">{% csrf_token %}</form>{% endif %}
+
+{% if user.is_superuser or can_manage and not doc.deleted_at %}
+<form method="POST" action="{% if doc.deleted_at %}{% url 'purge' doc.id %}{% else %}{% url 'move_to_trash' doc.id %}{% endif %}?{{ request.GET.urlencode }}">
+  {% csrf_token %}
+  <div class="modal" id="deleteModal" tabindex="-1" aria-labelledby="deleteTitle">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="deleteTitle">{% if doc.deleted_at %}Endgültig löschen{% else %}In den Papierkorb verschieben{% endif %}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+        </div>
+        <div class="modal-body">
+          {% if doc.deleted_at %}
+            <p>Soll <strong>{{ doc.name }}</strong> mit allen Versionen endgültig gelöscht werden? Die Dateien werden von der Festplatte entfernt. <strong>Das lässt sich nicht rückgängig machen.</strong></p>
+          {% else %}
+            <p>Soll <strong>{{ doc.name }}</strong> in den Papierkorb verschoben werden? Danach sehen es nur noch der Besitzer und Administratoren. Es kann wiederhergestellt werden.</p>
+          {% endif %}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Abbrechen</button>
+          <button type="submit" class="btn btn-danger">{% if doc.deleted_at %}Endgültig löschen{% else %}In den Papierkorb{% endif %}</button>
+        </div>
+      </div>
+    </div>
   </div>
+</form>
+{% endif %}
 
   <script>
     // Get references to the select and input elements
@@ -111,5 +160,5 @@
       }
   </script>
 
-
+{% include "searchable_select.html" %}
 {% endblock content %}

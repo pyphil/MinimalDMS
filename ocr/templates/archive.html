@@ -5,90 +5,101 @@
   .mycol {
     columns: 4;
   }
+  .thumbnail {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 84px;
+    padding: 0;
+    overflow: hidden;
+    color: #557ca3;
+    background-color: white;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+  }
+  .thumbnail:hover {
+    border-color: #557ca3;
+  }
+  .thumbnail img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top;
+  }
 </style>
 
 <h3><i class="bi bi-archive-fill"> </i>{% trans "Archive" %}</h3>
 
-<label for="search" class="form-label">{% trans "Search for text in PDF files, remark, file name and notes:" %}</label>
 <div id="upper">
-<form>
+<form id="filter" role="search">
+  <label for="search" class="form-label">{% trans "Search for text in PDF files, remark, file name and notes:" %}</label>
   <div class="row">
     <div class="col">
-      <input class="form-control form-control-lg" id="search" name="search" value="{{ search_text }}">
+      <input type="search" class="form-control form-control-lg" id="search" name="search" value="{{ search_text }}" autocomplete="off">
     </div>
     <div class="col-auto">
-      <button type="submit" name="form_submitted" value="1" class="btn btn-lg btn-primary"><i class="bi bi-search"></i>&nbsp;{% trans "Search" %}</button>
-      <button type="submit" name="delete_search" value="delete_search" class="btn btn-lg btn-secondary" style="height: 48px;"><i class="bi bi-x-circle"></i></button>
+      <noscript><button type="submit" class="btn btn-lg btn-primary"><i class="bi bi-search"></i>&nbsp;{% trans "Search" %}</button></noscript>
+      <a href="/" id="reset" class="btn btn-lg btn-secondary" title="Filter zurücksetzen" aria-label="Filter zurücksetzen"><i class="bi bi-x-circle"></i></a>
     </div>
   </div>
-  <nav>
-    <div class="nav nav-tabs mt-2" id="nav-tab" role="tablist">
-      <button class="nav-link active" id="nav-home-tab" data-bs-toggle="tab" data-bs-target="#nav-home" type="button" role="tab" aria-controls="nav-home" aria-selected="true" onclick="calculateHeight();"><i class="bi bi-tags-fill"></i> Tags</button>
-      <button class="nav-link" id="nav-profile-tab" data-bs-toggle="tab" data-bs-target="#nav-status" type="button" role="tab" aria-controls="nav-status" aria-selected="false" onclick="calculateHeight();"><i class="bi bi-stoplights-fill"></i> Status</button>
-      <button class="nav-link" id="nav-contact-tab" data-bs-toggle="tab" data-bs-target="#nav-doctype" type="button" role="tab" aria-controls="nav-doctype" aria-selected="false" onclick="calculateHeight();"><i class="bi bi-file-earmark-text-fill"></i> {% trans "Document type" %}</button>
-      <button class="nav-link" id="nav-contact-tab" data-bs-toggle="tab" data-bs-target="#nav-person" type="button" role="tab" aria-controls="nav-person" aria-selected="false" onclick="calculateHeight();"><i class="bi bi-person-vcard-fill"></i> Person</button>
+  <div class="row mt-2 g-2">
+    <div class="col" style="min-width: 150px;">
+      <label for="filter_status" class="form-label mb-0"><small><i class="bi bi-stoplights-fill"></i> Status</small></label>
+      <select class="form-select" name="status" id="filter_status" autocomplete="off" data-searchable data-empty="{% trans "All" %}">
+        <option value="">{% trans "All" %}</option>
+        {% for status in status_options %}
+          <option value="{{ status.id }}" {% if status.id in selected.status %}selected{% endif %}>{{ status }}</option>
+        {% endfor %}
+      </select>
     </div>
-  </nav>
-  <div class="tab-content" id="nav-tabContent">
-    <div class="tab-pane fade show active" id="nav-home" role="tabpanel" aria-labelledby="nav-home-tab">
-      <div class="mt-2">
-      {% for tag in tags %}
-        <!-- <div class="col-3 mt-2"> -->
-        <div class="form-check form-check-inline">
-          <input class="form-check-input" type="checkbox" name="{{ tag }}" value="1" id="{{ tag }}" onchange="this.form.submit()"
-          {% if tag in checked_tags %}
-          checked
-          {% endif %}
-          >
-          <input type="hidden" name="form_submitted" value="1">
-          <label for="{{ tag }}" class="badge bg-secondary" style="margin-top: 2px;">
-            {{ tag }}
-          </label>
-        </div>
-      {% endfor %}
-      </div>
+    <div class="col" style="min-width: 150px;">
+      <label for="filter_doctype" class="form-label mb-0"><small><i class="bi bi-file-earmark-text-fill"></i> {% trans "Document type" %}</small></label>
+      <select class="form-select" name="doctype" id="filter_doctype" autocomplete="off" data-searchable data-empty="{% trans "All" %}">
+        <option value="">{% trans "All" %}</option>
+        {% for doctype in doctypes %}
+          <option value="{{ doctype.id }}" {% if doctype.id in selected.doctype %}selected{% endif %}>{{ doctype }}</option>
+        {% endfor %}
+      </select>
     </div>
-    <div class="tab-pane fade" id="nav-status" role="tabpanel" aria-labelledby="nav-status-tab">
-      <div class="col mt-2 ms-2">
-        <input class="form-check-input" type="radio" name="status" value="" id="None" {% if not stat.status %}checked{% endif %}>
-        <label class="form-check-label" for="None">{% trans "All" %}</label>
-      </div>
-      {% for stat in status_options %}
-        <div class="col mt-2 ms-2">
-          <input class="form-check-input" type="radio" name="status" value="{{ stat }}" id="{{ stat }}" {% if stat.status == current_status %}checked{% endif %}>
-          <label class="form-check-label" for="{{ stat }}">{{ stat }}</label>
-        </div>
-      {% endfor %}
+    <div class="col" style="min-width: 150px;">
+      <label for="filter_person" class="form-label mb-0"><small><i class="bi bi-person-vcard-fill"></i> Person</small></label>
+      <select class="form-select" name="person" id="filter_person" autocomplete="off" data-searchable data-empty="{% trans "All" %}">
+        <option value="">{% trans "All" %}</option>
+        {% for person in persons %}
+          <option value="{{ person.id }}" {% if person.id in selected.person %}selected{% endif %}>{{ person }}</option>
+        {% endfor %}
+      </select>
     </div>
-    <div class="tab-pane fade" id="nav-doctype" role="tabpanel" aria-labelledby="nav-doctype-tab">
-      <div class="col mt-2 ms-2">
-        <select class="form-select" name="doctype" aria-label="Dokumentenart">
-          <option value="" selected>Alle</option>
-            {% for doctype in doctypes %}
-              <option value="{{ doctype }}" {% if doctype.doctype == current_doctype %}selected{% endif %}>{{ doctype }}</option>
-            {% endfor %}
-        </select>
-      </div>
+    <div class="col" style="min-width: 150px;">
+      <label for="filter_tag" class="form-label mb-0"><small><i class="bi bi-tags-fill"></i> Tags</small></label>
+      <select class="form-select" name="tag" id="filter_tag" autocomplete="off" multiple data-searchable data-empty="{% trans "All" %}">
+        {% for tag in tags %}
+          <option value="{{ tag.id }}" {% if tag.id in selected.tag %}selected{% endif %}>{{ tag }}</option>
+        {% endfor %}
+      </select>
     </div>
-    <div class="tab-pane fade" id="nav-person" role="tabpanel" aria-labelledby="nav-person-tab">
-      <div class="col mt-2 ms-2">
-        <select class="form-select" name="person" aria-label="Person">
-          <option value="" selected>---</option>
-            {% for person in persons %}
-              <option value="{{ person }}" {% if person.person == current_person %}selected{% endif %}>{{ person }}</option>
-            {% endfor %}
-        </select>
-      </div>
+    <div class="col" style="min-width: 150px;">
+      <label for="filter_trash" class="form-label mb-0"><small><i class="bi bi-trash3-fill"></i> Papierkorb</small></label>
+      <select class="form-select" name="trash" id="filter_trash" autocomplete="off">
+        <option value="">Nicht anzeigen</option>
+        <option value="include" {% if trash == 'include' %}selected{% endif %}>Einbeziehen</option>
+        <option value="only" {% if trash == 'only' %}selected{% endif %}>Nur Papierkorb</option>
+      </select>
     </div>
   </div>
 </form>
 </div>
 
-<div class="row" id="lower" style="overflow: scroll;">
-  <div class="col">
+<div class="alert alert-danger mt-2 d-none" role="alert" id="filter_error">Die Ergebnisse konnten nicht geladen werden. Bitte versuche es noch einmal.</div>
+
+<div class="row mt-2" id="lower" style="overflow: auto;">
+  <div class="col" id="results">
+    <p class="mb-1" role="status"><small>{{ count }} Dokument{{ count|pluralize:"e" }}</small></p>
     <table class="table">
       <thead>
         <tr>
+          <th scope="col" style="width: 80px;"></th>
           <th scope="col" style="width: 20vw;">{% trans "Remark" %}</th>
           <th scope="col">Tags</th>
           <th scope="col">Status</th>
@@ -99,13 +110,16 @@
       </thead>
       <tbody>
         {% for doc in docs %}
-          <!-- <form action="{% url 'edit' doc.id %}"> -->
-          <!-- <form action="/archive/{{ doc.id }}?current_status={{ current_status }}"> -->
             {% if forloop.counter|divisibleby:2 %}
             <tr class="table-secondary">
             {% else %}
             <tr class="table-light">
             {% endif %}
+              <td rowspan="2" class="align-middle">
+                <button type="button" class="thumbnail" title="Vorschau" aria-label="Vorschau von {{ doc.name }}" data-bs-toggle="modal" data-bs-target="#previewModal" data-preview-title="{{ doc.name }}" data-preview-url="{% url 'download' doc.filefolder doc.filename %}">
+                  <img src="{% url 'thumbnail' doc.id %}?v={{ doc.filefolder|urlencode }}" alt="" loading="lazy" onerror="this.outerHTML='<i class=&quot;bi bi-file-earmark-pdf fs-2&quot;></i>'">
+                </button>
+              </td>
               <td rowspan="2" class="align-middle" style="width: 20vw;">{{ doc.name }} {% if doc.notes %} <i class="bi bi-sticky-fill" style="color: rgb(46, 148, 97);" data-bs-html="true" data-bs-toggle="popover" data-bs-title="Notiz" data-bs-content="{{ doc.notes|linebreaksbr }}"></i>{% endif %}</td>
               <td>
                 {% for tag in doc.tags.all %}  
@@ -123,7 +137,7 @@
               {% endif %}
               <td>{{ doc.docdate|date:"d.m.y" }}</td>
               <td>{{ doc.doctype }}</td>
-              <td rowspan="2" class="align-middle"><div class="text-end"><a href="/archive/{{ doc.id }}?current_status={{ current_status }}&current_doctype={{ current_doctype }}&search_text={{ search_text }}&person={{ current_person }}{% for tag in checked_tags %}&{{ tag }}=1{% endfor %}" type="submit" class="btn btn-secondary btn-sm d-flex align-items-center" style="height: 32px; width: 32px;"><i class="bi bi-pencil-fill"></i></a></div></td>
+              <td rowspan="2" class="align-middle"><div class="text-end"><a href="{% url 'edit' doc.id %}?{{ request.GET.urlencode }}" aria-label="{{ doc.name }} {% if doc.id in editable %}bearbeiten{% else %}ansehen{% endif %}" class="btn btn-secondary btn-sm d-flex align-items-center" style="height: 32px; width: 32px;"><i class="bi {% if doc.id in editable %}bi-pencil-fill{% else %}bi-eye-fill{% endif %}"></i></a></div></td>
             </tr>
             {% if forloop.counter|divisibleby:2 %}
             <tr class="table-secondary">
@@ -135,13 +149,25 @@
               {% if doc.person %}
                 &nbsp; &middot; &nbsp; <i class="bi bi-person-vcard-fill"></i> {{ doc.person }}
               {% endif %}
+              {% if doc.owner and doc.owner != user %}
+                &nbsp; &middot; &nbsp; <small title="Besitzer"><i class="bi bi-person-circle"></i> {{ doc.owner }}</small>
+              {% endif %}
+              {% if doc.deleted_at %}
+                <span class="badge bg-danger ms-2"><i class="bi bi-trash3-fill"></i> Im Papierkorb seit {{ doc.deleted_at|date:"d.m.y" }}</span>
+              {% endif %}
+              {% if doc.ocr_status == 'pending' %}
+                <span class="badge bg-info ms-2"><i class="bi bi-hourglass-split"></i> {{ doc.get_ocr_status_display }}</span>
+              {% elif doc.ocr_status == 'error' %}
+                <span class="badge bg-danger ms-2"><i class="bi bi-exclamation-triangle-fill"></i> {{ doc.get_ocr_status_display }}</span>
+              {% endif %}
               </td>
             </tr>
-          <!-- </form> -->
+        {% empty %}
+            <tr><td colspan="7" class="text-center py-4"><em>Keine Dokumente gefunden.</em></td></tr>
         {% endfor %}
       </tbody>
     </table>
-    {% if hundred_or_more %}
+    {% if count > 100 %}
       <div class="text-center">
         <p><em>{% trans "The first 100 entries are shown. Customize your search to show more entries." %}</em></p>
       </div>
@@ -149,31 +175,77 @@
   </div>
 </div>
 
+{% include "searchable_select.html" %}
 <script>
-  const popoverTriggerList = document.querySelectorAll('[data-bs-toggle="popover"]')
-  const popoverList = [...popoverTriggerList].map(popoverTriggerEl => new bootstrap.Popover(popoverTriggerEl))
+  const filter = document.getElementById('filter');
+  const results = document.getElementById('results');
+  const filterError = document.getElementById('filter_error');
+  let timer, request;
 
-  function calculateHeight() {
-    // Get the viewport height
-    var viewportHeight = window.innerHeight || document.documentElement.clientHeight || document.body.clientHeight;
-
-    // Get the height of the upper div
-    var upperDivHeight = document.getElementById("upper").clientHeight;
-
-    // Calculate the height of the lower div
-    var lowerDivHeight = viewportHeight - upperDivHeight - 245;
-
-    // Set the height of the lower div
-    document.getElementById("lower").style.height = lowerDivHeight + "px";
+  function showPopovers() {
+    results.querySelectorAll('[data-bs-toggle="popover"]').forEach(element => new bootstrap.Popover(element));
   }
 
-  // Add event listener for window resize
-  window.addEventListener('resize', function () {
-    calculateHeight();
+  // Load this page with the new filter and only replace the list
+  async function updateResults() {
+    clearTimeout(timer);
+    // an older answer must not replace a newer one
+    if (request) request.abort();
+    const current = request = new AbortController();
+    const query = new URLSearchParams();
+    for (const [name, value] of new FormData(filter)) {
+      if (value.trim()) query.append(name, value.trim());
+    }
+    const url = query.toString() ? '/?' + query : '/';
+    results.style.opacity = 0.5;
+    try {
+      const response = await fetch(url, {signal: current.signal});
+      if (response.redirected) {
+        // not logged in any more
+        location.assign(url);
+        return;
+      }
+      if (!response.ok) throw new Error(response.status);
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      results.querySelectorAll('[data-bs-toggle="popover"]').forEach(
+        element => bootstrap.Popover.getInstance(element)?.dispose());
+      results.innerHTML = page.getElementById('results').innerHTML;
+      showPopovers();
+      // the filter is kept when the page is reloaded
+      history.replaceState(null, '', url);
+      filterError.classList.add('d-none');
+    } catch (error) {
+      if (current.signal.aborted) return;
+      filterError.classList.remove('d-none');
+    }
+    if (request === current) results.style.opacity = '';
+  }
+
+  filter.addEventListener('input', function (event) {
+    clearTimeout(timer);
+    // wait for a short break while typing
+    timer = setTimeout(updateResults, event.target.id === 'search' ? 250 : 0);
   });
-  
-  // call function on page load
+  filter.addEventListener('submit', function (event) {
+    event.preventDefault();
+    updateResults();
+  });
+  document.getElementById('reset').addEventListener('click', function (event) {
+    event.preventDefault();
+    filter.querySelectorAll('select, input[type=search]').forEach(element => element.value = '');
+    // only updates the dropdowns, the filter listens to "input"
+    filter.querySelectorAll('select').forEach(element => element.dispatchEvent(new Event('change')));
+    updateResults();
+  });
+
+  function calculateHeight() {
+    // the list fills the rest of the window
+    const height = window.innerHeight - document.getElementById('upper').clientHeight - 245;
+    document.getElementById('lower').style.height = Math.max(height, 300) + 'px';
+  }
+  window.addEventListener('resize', calculateHeight);
   calculateHeight();
+  showPopovers();
 </script>
 
 {% endblock content %}
