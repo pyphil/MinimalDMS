@@ -41,9 +41,11 @@ services:
     depends_on:
       app:
         condition: service_healthy
-    ports:
-      - "80:80"
-      - "443:443"
+    ports:  # HTTP_PORT and HTTPS_PORT can be set in .env
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:  # for the redirect to HTTPS, see nginx/start.sh
+      HTTPS_PORT: "${HTTPS_PORT:-443}"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./nginx/start.sh:/start.sh:ro
