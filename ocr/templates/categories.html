@@ -27,6 +27,16 @@
     min-width: 0;
     padding-left: calc(var(--depth) * 24px);
   }
+  /* phones: the number and the buttons are below the name */
+  @media (max-width: 767.98px) {
+    #categories .entry {
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    #categories .name {
+      flex-basis: 100%;
+    }
+  }
 </style>
 
 <div id="categories">

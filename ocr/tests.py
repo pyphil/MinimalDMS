@@ -167,7 +167,7 @@ class LoginTests(DMSTestCase):
         self.assertFalse(user.is_active or user.is_staff or user.is_superuser)
         self.assertFalse(self.client.login(username='neu', password='Xk29-dkeoP'))
         self.client.force_login(admin)
-        self.assertContains(self.client.get('/'), 'Registrierungen <span class="badge bg-dark">1</span>')
+        self.assertContains(self.client.get('/'), 'Registrierungen</span> <span class="badge bg-dark">1</span>')
         User.objects.filter(username='neu').update(is_active=True)
         self.assertTrue(self.client.login(username='neu', password='Xk29-dkeoP'))
         self.assertNotContains(self.client.get('/'), 'warten auf Freischaltung')

@@ -47,17 +47,38 @@ The archive adds the filter without reloading the page and drag and drop.
     transform: rotate(90deg);
   }
   #folder_tree ul {
-    max-height: max(250px, calc(100vh - 600px));
+    max-height: 60vh;
     overflow-y: auto;
+  }
+  #folder_toggle[aria-expanded="true"] .bi-chevron-down {
+    transform: rotate(180deg);
+  }
+  /* the box ends at the bottom of the window, see fillWindow */
+  @media (min-width: 992px) {
+    #folder_list {
+      flex-grow: 1;
+      min-height: 0;
+    }
+    #folder_tree ul {
+      flex-grow: 1;
+      min-height: 0;
+      max-height: none;
+    }
   }
 </style>
 <nav class="card mb-3 shadow p-2" id="folder_tree" aria-label="Ordner">
-  <div class="d-flex align-items-center justify-content-between px-1 mb-2">
-    <strong style="color: #557ca3;"><i class="bi bi-folder-fill"></i> Ordner</strong>
+  <div class="d-flex align-items-center justify-content-between px-1 mb-lg-2">
+    <strong class="d-none d-lg-inline" style="color: #557ca3;"><i class="bi bi-folder-fill"></i> Ordner</strong>
+    <button type="button" class="btn border-0 p-1 me-2 d-flex d-lg-none align-items-center gap-2 flex-grow-1 text-start" style="color: #557ca3; min-width: 0;" id="folder_toggle" data-bs-toggle="collapse" data-bs-target="#folder_list" aria-controls="folder_list" aria-expanded="false">
+      <i class="bi bi-folder-fill"></i><strong>Ordner</strong>
+      <span class="text-truncate text-secondary" id="selected_folder"></span>
+      <i class="bi bi-chevron-down ms-auto"></i>
+    </button>
     <a href="{% url 'folders' %}" class="link-secondary" title="Ordner verwalten" aria-label="Ordner verwalten"><i class="bi bi-gear-fill"></i></a>
   </div>
+  <div class="collapse d-lg-flex flex-column" id="folder_list">
   {% if tree.folders %}
-    <input type="search" class="form-control form-control-sm mb-2" id="folder_search" placeholder="Ordner suchen …" aria-label="Ordner suchen" autocomplete="off">
+    <input type="search" class="form-control form-control-sm mt-2 mt-lg-0 mb-2" id="folder_search" placeholder="Ordner suchen …" aria-label="Ordner suchen" autocomplete="off">
   {% endif %}
   <ul class="list-unstyled mb-0 small">
     <li class="folder {% if request.path == '/' and not selected and request.GET.trash != 'only' %}active{% endif %}" style="--depth: 0;" data-folder="">
@@ -85,6 +106,7 @@ The archive adds the filter without reloading the page and drag and drop.
     {% endfor %}
     <li class="px-4 py-1 text-secondary d-none" id="no_folder" role="status"><em>Nichts gefunden.</em></li>
   </ul>
+  </div>
 </nav>
 <script>
   const folderTree = (function () {
@@ -143,11 +165,16 @@ The archive adds the filter without reloading the page and drag and drop.
       }
       const row = rows.get(id);
       if (row) parents(row).forEach(parent => setExpanded(parent, true));
+      // shown on small screens, where the folders are closed
+      document.getElementById('selected_folder').textContent = row ? row.dataset.path || 'Alle Dokumente' : '';
     }
 
     tree.addEventListener('click', function (event) {
       const toggle = event.target.closest('.toggle');
       if (toggle) setExpanded(toggle.closest('.folder'), toggle.getAttribute('aria-expanded') !== 'true');
+      // small screens: close the folders again to show the documents
+      const opener = document.getElementById('folder_toggle');
+      if (event.target.closest('.folder a') && opener.offsetParent && opener.getAttribute('aria-expanded') === 'true') opener.click();
     });
     search?.addEventListener('input', show);
     search?.addEventListener('keydown', function (event) {
@@ -155,6 +182,7 @@ The archive adds the filter without reloading the page and drag and drop.
       if (event.key === 'Enter') [...show()][0]?.querySelector('a').click();
     });
     show();
+    fillWindow(tree, 16, 160);
     const active = tree.querySelector('.folder.active');
     if (active) {
       select(active.dataset.folder);

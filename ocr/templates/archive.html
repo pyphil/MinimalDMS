@@ -64,6 +64,25 @@
   .document .details a.badge:hover {
     text-decoration: underline;
   }
+  /* phones: date, type, status and the buttons are below the name */
+  @media (max-width: 767.98px) {
+    .document {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px;
+    }
+    .document .details {
+      flex-basis: calc(100% - 110px);
+    }
+    .document .facts {
+      flex: 1 1 0;
+      flex-flow: row wrap;
+      justify-content: flex-start;
+      align-self: center;
+      gap: 0 12px;
+      width: auto;
+    }
+  }
   #drag_image {
     position: absolute;
     top: -200px;
@@ -131,13 +150,13 @@
 <div class="alert alert-danger mt-2 d-none" role="alert" id="filter_error">Die Ergebnisse konnten nicht geladen werden. Bitte versuche es noch einmal.</div>
 
 {% if not trash %}
-<div class="d-flex flex-wrap align-items-center mt-3" id="selection_toolbar">
-  <div class="form-check me-3 mb-0">
+<div class="d-flex flex-wrap align-items-center gap-2 mt-3" id="selection_toolbar">
+  <div class="form-check me-2 mb-0">
     <input class="form-check-input" type="checkbox" id="select_all" autocomplete="off">
     <label class="form-check-label" for="select_all">Alle auswählen</label>
   </div>
   {% if folders %}
-  <div style="width: 300px;" class="me-2">
+  <div style="width: 300px; max-width: 100%;">
     <label for="move_target" class="visually-hidden">Ausgewählte Dokumente verschieben nach</label>
     <select class="form-select form-select-sm" id="move_target" autocomplete="off" data-searchable data-empty="Verschieben nach …" disabled>
       <option value="">Verschieben nach …</option>
@@ -149,7 +168,7 @@
   </div>
   {% endif %}
   <a class="btn btn-outline-secondary disabled" id="email_selected" data-email aria-disabled="true"><i class="bi bi-envelope-fill"></i> Per E-Mail senden</a>
-  <small class="text-secondary ms-3" id="selected_number" role="status"></small>
+  <small class="text-secondary ms-2" id="selected_number" role="status"></small>
 </div>
 {% endif %}
 
@@ -338,6 +357,9 @@
       emailSelected.removeAttribute('href');
       selectedNumber.textContent = moveTarget ? 'Dokumente auswählen oder direkt auf einen Ordner ziehen' : '';
     }
+    // the folders are closed on small screens, no hint about dragging there
+    selectedNumber.classList.toggle('d-none', !number);
+    selectedNumber.classList.toggle('d-lg-inline', !number);
   }
 
   results.addEventListener('change', showSelected);
@@ -460,15 +482,8 @@
     moveDocuments(dragged, dropTarget.dataset.folder);
   });
 
-  function calculateHeight() {
-    // the list fills the rest of the window
-    const lower = document.getElementById('lower');
-    const top = lower.getBoundingClientRect().top + window.scrollY;
-    // 33 = padding (16), border (1) and margin (16) of the card: same gap as at the top
-    lower.style.height = Math.max(Math.floor(window.innerHeight - top) - 33, 300) + 'px';
-  }
-  window.addEventListener('resize', calculateHeight);
-  calculateHeight();
+  // 33 = padding (16), border (1) and margin (16) of the card: same gap as at the top
+  fillWindow(document.getElementById('lower'), 33, 200);
   showPopovers();
   showSelected();
 </script>

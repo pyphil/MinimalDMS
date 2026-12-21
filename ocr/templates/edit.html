@@ -45,7 +45,7 @@
   </div>
 
   <div class="row" style="display: none;" id="id_resubmission">
-    <div class="col-4">
+    <div class="col-12 col-md-4">
       <p><label for="id_docdate" ><strong>Wiedervorlagedatum:</strong></label> {{ form.resubmission }}</p>
     </div>
   </div>
@@ -66,7 +66,7 @@
     </div>
   </div>
   </div>
-  <div class="col-auto mb-3">
+  <div class="col-auto mt-3 mt-xl-0 mb-3">
     {% url 'thumbnail' doc.id as image %}
     {% url 'download' doc.filefolder filename as file %}
     {% include 'thumbnail.html' with image=image|add:"?v="|add:doc.filefolder title=doc.name large=True %}

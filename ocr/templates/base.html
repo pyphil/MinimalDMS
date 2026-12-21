@@ -1,6 +1,6 @@
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=0.7">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
@@ -59,11 +59,44 @@
       .thumbnail.large img {
         height: auto;
       }
+      /* From this width on (lg) the menu and the folders are a column on the left,
+         below they can be opened */
+      @media (min-width: 992px) {
+        #sidebar {
+          flex: 0 0 auto;
+          width: 280px;
+        }
+        #content {
+          min-width: 480px;
+        }
+      }
+      /* leaves more space for the folders on low screens */
+      @media (min-width: 992px) and (max-height: 850px) {
+        #main_menu .nav-link {
+          padding-top: 0.25rem;
+          padding-bottom: 0.25rem;
+        }
+      }
     </style>
     <script>
       // "muller" finds "Müller", "strauss" finds "Strauß", "yilmaz" finds "Yılmaz"
       function simplify(text) {
         return text.toLowerCase().replaceAll('ß', 'ss').replaceAll('ı', 'i').replaceAll('ł', 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      }
+
+      // Let an element end at the bottom of the window, gap: space below it. On small
+      // screens it is as high as its content and the page scrolls.
+      function fillWindow(element, gap, minimum) {
+        const wide = matchMedia('(min-width: 992px)');
+        function update() {
+          const top = element.getBoundingClientRect().top + window.scrollY;
+          element.style.height = wide.matches
+            ? Math.max(Math.floor(window.innerHeight - top) - gap, minimum) + 'px' : '';
+        }
+        window.addEventListener('resize', update);
+        // something above has changed, e.g. a message was closed
+        new ResizeObserver(update).observe(document.querySelector('.container-fluid'));
+        update();
       }
     </script>
 </head>
@@ -71,40 +104,35 @@
 <div class="container-fluid">
     <nav class="navbar navbar-expand-lg navbar-light bg-light mt-3 mb-3 shadow">
         <div class="container-fluid">
-        <div class="d-flex">
-        <a class="navbar-brand mt-2 ms-2 me-5" href="/"><h4><i class="bi bi-stack"></i>&nbsp; MinimalDMS</h4></a>
-            <button class="navbar-toggler me-4" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNavAltMarkup" aria-controls="navbarNavAltMarkup" aria-expanded="false" aria-label="Toggle navigation">
-            <span class="navbar-toggler-icon"></span>
-            </button>
-        <div class="collapse navbar-collapse" id="navbarNavAltMarkup">
-            <div class="navbar-nav">
+        <a class="navbar-brand mt-2 ms-lg-2 me-0 me-lg-5" href="/"><h4><i class="bi bi-stack"></i>&nbsp; MinimalDMS</h4></a>
+        <div class="collapse navbar-collapse order-last order-lg-0" id="account_menu">
+            <div class="d-flex flex-wrap gap-2 gap-lg-3 py-2 py-lg-0">
             {% if user.is_authenticated %}
                 <form method="post" action="{% url 'logout' %}" class="m-0">
                     {% csrf_token %}
                     <button class="btn btn-secondary shadow"><i class="bi bi-person-circle"></i> Logout ({{ user.username }})</button>
                 </form>
                 {% if user.has_usable_password %}
-                    <a class="btn btn-outline-secondary ms-3" href="{% url 'change_password' %}"><i class="bi bi-key-fill"></i> Passwort ändern</a>
+                    <a class="btn btn-outline-secondary" href="{% url 'change_password' %}"><i class="bi bi-key-fill"></i> Passwort ändern</a>
                 {% endif %}
                 {% if user.is_staff %}
-                    <a class="btn btn-outline-secondary ms-3" href="{% url 'admin:index' %}"><i class="bi bi-gear-fill"></i> Verwaltung</a>
+                    <a class="btn btn-outline-secondary" href="{% url 'admin:index' %}"><i class="bi bi-gear-fill"></i> Verwaltung</a>
                 {% endif %}
             {% else %}
                 <a class="btn btn-secondary shadow" href="{% url 'login' %}"><i class="bi bi-person-circle"></i> Login</a>
                 {% if allow_registration %}
-                    <a class="btn btn-secondary shadow ms-3" href="{% url 'register' %}"><i class="bi bi-caret-right-fill"></i> Registrieren</a>
+                    <a class="btn btn-secondary shadow" href="{% url 'register' %}"><i class="bi bi-caret-right-fill"></i> Registrieren</a>
                 {% endif %}
             {% endif %}
             </div>
         </div>
-        </div>
-        <div class="d-flex">
+        <div class="d-flex align-items-center gap-2 gap-lg-3">
             {% if waiting_accounts %}
-                <a class="btn btn-warning me-3" href="{% url 'admin:auth_user_changelist' %}?is_active__exact=0" title="Registrierungen warten auf Freischaltung"><i class="bi bi-person-plus-fill"></i> Registrierungen <span class="badge bg-dark">{{ waiting_accounts }}</span></a>
+                <a class="btn btn-warning" href="{% url 'admin:auth_user_changelist' %}?is_active__exact=0" title="Registrierungen warten auf Freischaltung"><i class="bi bi-person-plus-fill"></i> <span class="d-none d-md-inline">Registrierungen</span> <span class="badge bg-dark">{{ waiting_accounts }}</span></a>
             {% endif %}
             {% if files %}
             <div class="dropdown">
-                <button type="button" class="btn resubmission" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-alarm"></i> Wiedervorlage <span class="badge rounded-pill bg-danger ms-1">{{ files|length }}</span></button>
+                <button type="button" class="btn resubmission" data-bs-toggle="dropdown" aria-expanded="false" title="Wiedervorlage"><i class="bi bi-alarm"></i> <span class="d-none d-md-inline">Wiedervorlage</span> <span class="badge rounded-pill bg-danger ms-1">{{ files|length }}</span></button>
                 <ul class="dropdown-menu dropdown-menu-end shadow p-2" style="width: 360px; max-width: 90vw; max-height: 70vh; overflow-y: auto;">
                     <li><h6 class="dropdown-header px-2">Fällige Dokumente</h6></li>
                     {% for file in files %}
@@ -116,13 +144,17 @@
                 </ul>
             </div>
             {% endif %}
+            <button class="navbar-toggler px-2" type="button" data-bs-toggle="collapse" data-bs-target="#account_menu, #main_menu" aria-controls="account_menu main_menu" aria-expanded="false" aria-label="Menü">
+                <span class="navbar-toggler-icon"></span>
+            </button>
         </div>
         </div>
     </nav>
 
     <div class="row">
-        <div class="col-1" style="width: 280px;">
+        <div class="col-12" id="sidebar">
             {% if user.is_authenticated %}
+            <div class="collapse d-lg-block" id="main_menu">
             <div class="card mb-3 shadow">
                 <ul class="nav flex-column">
                     <li class="nav-item">
@@ -186,10 +218,11 @@
                     {% endif %}
                 </ul>
             </div>
+            </div>
             {% include 'folder_tree.html' %}
             {% endif %}
         </div>
-        <div class="col" style="min-width: min(100%, 480px);">
+        <div class="col-12 col-lg" id="content">
             {% if messages %}
                 {% for message in messages %}
                     <div class="alert alert-{% if message.level_tag == "error" %}danger{% else %}info{% endif %} alert-dismissible fade show" role="alert">
