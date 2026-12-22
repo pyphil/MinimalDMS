@@ -35,6 +35,9 @@
       <p><label for="id_docdate"><strong>Datum</strong>:</label> {{ form.docdate }}</p>
     </div>
   </div>
+  {% if not form.is_bound %}
+    <div class="d-none flex-wrap align-items-center gap-2 mb-3 small" id="found_dates" role="group" aria-label="Gefundene Datumsangaben"></div>
+  {% endif %}
 
   <div class="row">
     <div class="col">
@@ -122,14 +125,75 @@
       field.dispatchEvent(new Event('change', {bubbles: true}));
     }
 
-    const fallback = 'vorgeschlagen ist das {% if file.source == "upload" %}Änderungsdatum{% else %}Erstellungsdatum{% endif %} der Datei.';
+    const fileDate = '{% if file.source == "upload" %}Änderungsdatum{% else %}Erstellungsdatum{% endif %} der Datei';
+    const fallback = `vorgeschlagen ist das ${fileDate}.`;
+
+    function formatDate(value) {
+      return value.split('-').reverse().join('.');
+    }
+
+    // several dates in the document: a button for each, the most likely one first
+    function showDates(dates) {
+      const visible = 5;
+      const group = document.getElementById('found_dates');
+
+      function createButton(value, label) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-outline-secondary btn-sm text-truncate mw-100';
+        button.dataset.date = value;
+        button.title = label;
+        const strong = document.createElement('strong');
+        strong.textContent = formatDate(value);
+        button.append(strong, ' ' + label);
+        button.addEventListener('click', function () {
+          date.value = value;
+          date.dispatchEvent(new Event('change', {bubbles: true}));
+        });
+        return button;
+      }
+
+      const buttons = dates.map(found => createButton(found.date, found.label));
+      group.replaceChildren('Datum übernehmen:', ...buttons);
+      const hidden = buttons.slice(visible);
+      if (hidden.length) {
+        hidden.forEach(button => button.classList.add('d-none'));
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'btn btn-link btn-sm';
+        more.textContent = `${hidden.length} weitere anzeigen`;
+        more.addEventListener('click', function () {
+          hidden.forEach(button => button.classList.remove('d-none'));
+          hidden[0].focus();
+          more.remove();
+        });
+        group.append(more);
+      }
+      // if none of them is right
+      if (!dates.some(found => found.date === date.defaultValue)) group.append(createButton(date.defaultValue, fileDate));
+
+      function showSelected() {
+        for (const button of group.querySelectorAll('[data-date]')) {
+          const selected = button.dataset.date === date.value;
+          button.classList.toggle('active', selected);
+          button.setAttribute('aria-pressed', selected);
+        }
+      }
+      date.addEventListener('input', showSelected);
+      date.addEventListener('change', showSelected);
+      showSelected();
+      group.classList.replace('d-none', 'd-flex');
+    }
     const lines = [];
     try {
       const response = await fetch(box.dataset.url);
       if (!response.ok || response.redirected) throw new Error(response.status);
       const data = await response.json();
       for (const [name, value] of Object.entries(data.values)) fill(name, value);
-      if (data.date_context) lines.push(`Datum aus dem Dokument: „${data.date_context}“`);
+      if (data.dates.length > 1) {
+        showDates(data.dates);
+        lines.push(`${data.dates.length} Datumsangaben gefunden, eingetragen ist die wahrscheinlichste. Unter dem Datumsfeld kannst du eine andere übernehmen.`);
+      } else if (data.dates.length) lines.push(`Datum aus dem Dokument: ${formatDate(data.dates[0].date)}` + (data.dates[0].label && ` („${data.dates[0].label}“)`));
       else if (data.has_text) lines.push('Im Dokument wurde kein Datum gefunden, ' + fallback);
       else lines.push('Im Dokument wurde kein Text erkannt, ' + fallback);
       if (data.persons.length === 1) lines.push(`Person aus dem Dokument: ${data.persons[0]}`);

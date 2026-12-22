@@ -168,6 +168,7 @@
   </div>
   {% endif %}
   <a class="btn btn-outline-secondary disabled" id="email_selected" data-email aria-disabled="true"><i class="bi bi-envelope-fill"></i> Per E-Mail senden</a>
+  <a class="btn btn-outline-secondary disabled" id="download_selected" aria-disabled="true" title="Mehrere Dateien werden als ZIP-Datei gespeichert"><i class="bi bi-download"></i> Herunterladen</a>
   <small class="text-secondary ms-2" id="selected_number" role="status"></small>
 </div>
 {% endif %}
@@ -222,6 +223,7 @@
         </div>
         {% if not doc.deleted_at %}
           <a href="{% url 'email_draft' %}?document={{ doc.id }}" draggable="false" class="btn btn-outline-secondary btn-sm" title="Per E-Mail senden" aria-label="{{ doc.name }} per E-Mail senden" data-email data-files="{% url 'download' doc.filefolder doc.filename %}"><i class="bi bi-envelope-fill"></i></a>
+          <a href="{% url 'download_documents' %}?document={{ doc.id }}" draggable="false" class="btn btn-outline-secondary btn-sm" title="Herunterladen" aria-label="{{ doc.name }} herunterladen"><i class="bi bi-download"></i></a>
         {% endif %}
         <a href="{% url 'edit' doc.id %}?{{ request.GET.urlencode }}" draggable="false" aria-label="{{ doc.name }} {% if doc.id in editable %}bearbeiten{% else %}ansehen{% endif %}" class="btn btn-secondary btn-sm"><i class="bi {% if doc.id in editable %}bi-pencil-fill{% else %}bi-eye-fill{% endif %}"></i></a>
       </article>
@@ -311,6 +313,7 @@
   const selectAll = document.getElementById('select_all');
   const moveTarget = document.getElementById('move_target');
   const emailSelected = document.getElementById('email_selected');
+  const downloadSelected = document.getElementById('download_selected');
   const selectedNumber = document.getElementById('selected_number');
   const toast = new bootstrap.Toast(document.getElementById('move_toast'));
   const undo = document.getElementById('move_undo');
@@ -347,15 +350,20 @@
       moveTarget.disabled = !number || !movable;
       moveTarget.dispatchEvent(new Event('change'));
     }
-    emailSelected.classList.toggle('disabled', !number);
-    emailSelected.setAttribute('aria-disabled', !number);
+    for (const link of [emailSelected, downloadSelected]) {
+      link.classList.toggle('disabled', !number);
+      link.setAttribute('aria-disabled', !number);
+    }
     if (number) {
-      emailSelected.href = '{% url "email_draft" %}?' + new URLSearchParams(documents.map(element => ['document', element.dataset.document]));
+      const query = '?' + new URLSearchParams(documents.map(element => ['document', element.dataset.document]));
+      emailSelected.href = '{% url "email_draft" %}' + query;
+      downloadSelected.href = '{% url "download_documents" %}' + query;
       emailSelected.dataset.files = documents.map(element => element.querySelector('[data-email]').dataset.files).join(' ');
       selectedNumber.textContent = `${number} ausgewählt` + (moveTarget && !movable ? ' (nicht alle darfst du verschieben)' : '');
     } else {
       emailSelected.removeAttribute('href');
-      selectedNumber.textContent = moveTarget ? 'Dokumente auswählen oder direkt auf einen Ordner ziehen' : '';
+      downloadSelected.removeAttribute('href');
+      selectedNumber.textContent = moveTarget ? 'Auswählen oder auf Ordner ziehen' : '';
     }
     // the folders are closed on small screens, no hint about dragging there
     selectedNumber.classList.toggle('d-none', !number);

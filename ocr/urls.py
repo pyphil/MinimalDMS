@@ -37,6 +37,7 @@ urlpatterns = [
     path('templates/', views.archive_templates, name="archive_templates"),
     path('templates/new', views.edit_archive_template, name="new_archive_template"),
     path('templates/<int:id>', views.edit_archive_template, name="edit_archive_template"),
+    path('download/', views.download_documents, name='download_documents'),
     path('download/<filefolder>/<filename>', views.download, name='download'),
     # MEDIA_URL of a file, used by the links in the admin. There must never be a
     # route (or web server rule) which serves the media folder without checks.

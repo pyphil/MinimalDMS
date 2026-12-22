@@ -77,7 +77,8 @@
     <div class="col">
       <strong>Aktuelle Datei: </strong><i class="bi bi-file-text"> </i><a class="text-break badge custom-badge" href="{% url 'download' form.instance.filefolder form.instance.filename %}">{{ filename }}</a>
       <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#previewModal" data-preview-title="{{ doc.name }}" data-preview-url="{% url 'download' doc.filefolder filename %}"><i class="bi bi-eye"></i> Vorschau</button>
-      {% if not doc.deleted_at %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'email_draft' %}?document={{ doc.id }}" data-email data-files="{% url 'download' doc.filefolder filename %}"><i class="bi bi-envelope-fill"></i> Per E-Mail senden</a>{% endif %}<br>
+      {% if not doc.deleted_at %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'email_draft' %}?document={{ doc.id }}" data-email data-files="{% url 'download' doc.filefolder filename %}"><i class="bi bi-envelope-fill"></i> Per E-Mail senden</a>
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'download_documents' %}?document={{ doc.id }}"><i class="bi bi-download"></i> Herunterladen</a>{% endif %}<br>
       vom {{ date|date:"d.m.y, H:i" }}<br>
       {{ doc.get_ocr_status_display }}
       {% if can_edit %}<button type="submit" form="ocr_form" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-repeat"></i> Texterkennung wiederholen</button>{% endif %}

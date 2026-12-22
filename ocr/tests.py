@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from datetime import date, datetime, timedelta
 from email import message_from_bytes
 from email.policy import default as default_policy
@@ -29,7 +30,7 @@ from minimalDMS.settings import env, env_bool, env_list
 from . import inbox, kerberos, processing
 from .folders import get_tree, get_tree_for, subtree_ids
 from .models import ArchiveTemplate, Doctype, Document, DocumentPermission, Folder, Person, Status, Tag, Version
-from .suggestions import find_date, find_person, find_term, suggest, suggest_name
+from .suggestions import find_dates, find_person, find_term, suggest, suggest_name
 
 
 def make_pdf(text='Rechnung 12345'):
@@ -1113,7 +1114,7 @@ class SuggestionTests(DMSTestCase):
                 ('ohne', 'ohne')]:
             self.assertEqual(suggest_name(filename), name)
 
-    def test_find_date(self):
+    def test_find_dates(self):
         for text, expected in [
                 ('Musterstadt, 18.12.2026', date(2026, 12, 18)),
                 ('Musterstadt, den 8. Dezember 2026', date(2026, 12, 8)),
@@ -1135,9 +1136,19 @@ class SuggestionTests(DMSTestCase):
                 ('geb. 01.02.2010', None), ('31.02.2026, 12.13.2026, 1.2.3, 192.168.10.12', None),
                 ('Telefon 0123/12.12.20261, 12 Stück 2026', None), ('', None)]:
             with self.subTest(text):
-                self.assertEqual(find_date(text, self.today)[0], expected)
-        self.assertEqual(find_date('Kopf\nRechnungsdatum:  05.12.2026 Seite 1', self.today)[1],
-                         'Rechnungsdatum: 05.12.2026')
+                dates = find_dates(text, self.today)
+                self.assertEqual(dates[0][0] if dates else None, expected)
+        # all of them, each one once, the most likely first, but no date of birth
+        self.assertEqual(find_dates(
+            'geb. 01.02.2010\nLieferdatum: 01.12.2026\nRechnungsdatum:  05.12.2026 Seite 1\n'
+            'zahlbar bis 19.12.2026\nRechnung vom 5. Dezember 2026', self.today), [
+                (date(2026, 12, 5), 'Rechnungsdatum:'), (date(2026, 12, 1), 'Lieferdatum:'),
+                (date(2026, 12, 19), 'zahlbar bis')])
+        for text, label in [
+                ('Rechnungsdatum\nKundennummer\n17.12.2026', 'Rechnungsdatum'), ('Kopf\n17.12.2026 Seite 1\nX', 'Seite 1'),
+                ('17.12.2026', ''), ('Kopf\n17.12.2026\nFuß', ''),
+                ('Wir bestätigen hiermit gerne Ihre Bestellung vom 17.12.2026', '… hiermit gerne Ihre Bestellung vom')]:
+            self.assertEqual(find_dates(text, self.today), [(date(2026, 12, 17), label)])
 
     def test_find_term(self):
         text = 'rechnungsnummer 12 der stadtwerke\nmusterstadt, größe c++ (a.b)'
@@ -1198,7 +1209,7 @@ class SuggestionTests(DMSTestCase):
             response = self.client.get(self.url)
         self.assertEqual(response.json(), {
             'has_text': True, 'values': {'docdate': '2020-12-10', 'doctype': self.doctype.pk},
-            'date_context': 'Bonn, 10.12.2020', 'templates': ['Vorlage'], 'persons': []})
+            'dates': [{'date': '2020-12-10', 'label': 'Bonn'}], 'templates': ['Vorlage'], 'persons': []})
         self.assertIn('no-store', response['Cache-Control'])
         for name in ('fehlt.pdf', '..', '../secret.pdf'):
             self.assertEqual(self.client.get(f'/inbox/scan/{name}/suggestions').status_code, 404, name)
@@ -1206,7 +1217,7 @@ class SuggestionTests(DMSTestCase):
         with self.assertLogs('ocr.processing', 'WARNING'):
             response = self.client.get('/inbox/scan/kaputt.pdf/suggestions')
         self.assertEqual(response.json(), {
-            'has_text': False, 'values': {'docdate': timezone.localdate().isoformat()}, 'date_context': '',
+            'has_text': False, 'values': {'docdate': timezone.localdate().isoformat()}, 'dates': [],
             'templates': [], 'persons': []})
 
     def test_person_without_template(self):
@@ -1380,6 +1391,73 @@ class EmailTests(DMSTestCase):
             response = self.client.get(url)
             self.assertContains(response, document.name)
             self.assertNotContains(response, link)
+
+
+class DownloadTests(DMSTestCase):
+    def download(self, *documents, client=None):
+        response = (client or self.client).get('/download/', {'document': [document.pk for document in documents]})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response['Content-Disposition'].startswith('attachment'))
+        self.assertEqual(response['Cache-Control'], 'private, no-store')
+        return response, b''.join(response.streaming_content)
+
+    def rename(self, document, filename):
+        os.rename(document.path, os.path.join(os.path.dirname(document.path), filename))
+        Document.objects.filter(pk=document.pk).update(filename=filename)
+
+    def test_one_document(self):
+        document = self.make_document(content=b'%PDF-1')
+        self.rename(document, 'Rechnung für März.pdf')
+        response, content = self.download(document)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertIn('Rechnung%20f%C3%BCr%20M%C3%A4rz.pdf', response['Content-Disposition'])
+        self.assertEqual(content, b'%PDF-1')
+
+    def test_several_documents(self):
+        names = ['Größe.pdf', 'GRÖßE.pdf', 'größe.pdf', 'Brief.pdf']
+        documents = [self.make_document(f'Brief {number}', content=b'%PDF-' + str(number).encode()) for number in range(4)]
+        for document, name in zip(documents, names):
+            self.rename(document, name)
+        # must not fail with a date which doesn't exist in ZIP files
+        documents[3].refresh_from_db()
+        os.utime(documents[3].path, (0, 0))
+        response, content = self.download(*documents)
+        self.assertEqual(response['Content-Type'], 'application/zip')
+        self.assertIn(f'Dokumente {timezone.localdate().isoformat()}.zip', response['Content-Disposition'])
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual({name: archive.read(name) for name in archive.namelist()}, {
+                'Brief.pdf': b'%PDF-3', 'größe.pdf': b'%PDF-2', 'GRÖßE (2).pdf': b'%PDF-1', 'Größe (3).pdf': b'%PDF-0'})
+
+    def test_permissions(self):
+        mine, shared = self.make_document('Geheim'), self.make_document('Geteilt', content=b'%PDF-')
+        trash = self.make_document('Weg', deleted_at=timezone.now())
+        ben = User.objects.create_user('ben')
+        DocumentPermission.objects.create(document=shared, user=ben)
+        other = Client()
+        other.force_login(ben)
+        self.download(shared, client=other)
+        for client, query in [
+                (other, f'document={mine.pk}'), (other, f'document={mine.pk}&document={shared.pk}'),
+                (self.client, f'document={trash.pk}'), (self.client, f'document={mine.pk}&document={trash.pk}'),
+                (self.client, ''), (self.client, 'document=x')]:
+            self.assertEqual(client.get('/download/?' + query).status_code, 404, query)
+        self.assertEqual(Client().get(f'/download/?document={mine.pk}').status_code, 302)
+
+    def test_missing_file(self):
+        documents = [self.make_document(f'Brief {number}', content=b'%PDF-') for number in range(2)]
+        os.remove(documents[0].path)
+        for query in (f'document={documents[0].pk}', f'document={documents[0].pk}&document={documents[1].pk}'):
+            self.assertEqual(self.client.get('/download/?' + query).status_code, 404)
+
+    def test_buttons(self):
+        document = self.make_document()
+        link = f'href="/download/?document={document.pk}"'
+        for url in ('/', f'/archive/{document.pk}'):
+            self.assertContains(self.client.get(url), link)
+        Document.objects.filter(pk=document.pk).update(deleted_at=timezone.now())
+        for url in ('/?trash=only', f'/archive/{document.pk}'):
+            self.assertNotContains(self.client.get(url), link)
 
 
 class SearchableFieldsTests(DMSTestCase):

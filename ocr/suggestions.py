@@ -95,8 +95,23 @@ def rate_date(text, match, value, today):
     return score
 
 
-def find_date(text, today):
-    """Return the most likely date of the document and the text in front of it, or (None, '').
+def date_label(text, match):
+    """What the date means: the text in front of it, otherwise behind it in the same line."""
+    line = text.rfind('\n', 0, match.start()) + 1
+    start = max(line, match.start() - 40)
+    label = text[start:match.start()]
+    if start > line:
+        # don't begin in the middle of a word
+        label = '… ' + (label if text[start - 1].isspace() else re.sub(r'^\S*\s+', '', label))
+    if not label.strip():
+        # as in rate_date, it can also be in the line above
+        above = re.search(r'\w*-?datum\b(?=\D{0,30}$)', text[max(0, match.start() - 60):match.start()], re.IGNORECASE)
+        label = above[0] if above else text[match.end():match.end() + 40].partition('\n')[0]
+    return ' '.join(label.split()).rstrip(' ,')
+
+
+def find_dates(text, today):
+    """Return all dates as (date, label), the most likely date of the document first.
 
     today is the day on which the file was created, later dates are unlikely.
     """
@@ -107,12 +122,13 @@ def find_date(text, today):
             score = rate_date(text, match, value, today) if value else None
             if score is not None:
                 candidates.append((score, match, value))
-    if not candidates:
-        return None, ''
     numbers = Counter(value for _, _, value in candidates)
-    _, match, value = max(candidates, key=lambda c: (c[0] + min(numbers[c[2]] - 1, 2) / 2, -c[1].start()))
-    line = text.rfind('\n', 0, match.start()) + 1
-    return value, ' '.join(text[max(line, match.start() - 40):match.end()].split())
+    candidates.sort(key=lambda c: (-c[0] - min(numbers[c[2]] - 1, 2) / 2, c[1].start()))
+    dates = {}
+    for _, match, value in candidates:
+        if value not in dates:
+            dates[value] = date_label(text, match)
+    return list(dates.items())
 
 
 def normalize(text):
@@ -193,10 +209,10 @@ def apply_templates(templates):
 
 def suggest(text, created):
     """The suggestions for a file with this text, as JSON for the page."""
-    found, context = find_date(text, created)
+    dates = find_dates(text, created)
     prepared = prepare(text)
     templates = matching_templates(prepared)
-    values = {'docdate': (found or created).isoformat(), **apply_templates(templates)}
+    values = {'docdate': (dates[0][0] if dates else created).isoformat(), **apply_templates(templates)}
     persons = []
     if 'person' not in values:
         persons = find_persons(prepared)
@@ -205,7 +221,8 @@ def suggest(text, created):
     return {
         'has_text': bool(text.strip()),
         'values': values,
-        'date_context': context,
+        # the user can choose another one
+        'dates': [{'date': value.isoformat(), 'label': label} for value, label in dates],
         'templates': [template.name for template in templates],
         # found independently of the templates, only a single one is suggested
         'persons': [person.person for person in persons],

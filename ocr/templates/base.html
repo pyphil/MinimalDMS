@@ -95,7 +95,9 @@
         }
         window.addEventListener('resize', update);
         // something above has changed, e.g. a message was closed
-        new ResizeObserver(update).observe(document.querySelector('.container-fluid'));
+        const observer = new ResizeObserver(update);
+        observer.observe(document.querySelector('.container-fluid'));
+        observer.observe(element.parentElement);
         update();
       }
     </script>

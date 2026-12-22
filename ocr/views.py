@@ -16,6 +16,8 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q
 import os
+import tempfile
+import zipfile
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required, permission_required
@@ -483,13 +485,14 @@ def edit_archive_template(request, id=None):
     return render(request, 'archive_template_form.html', {'form': form, 'name': name})
 
 
-def pdf_response(path):
+def pdf_response(path, as_attachment=False):
     try:
         file = open(path, 'rb')
     except OSError:
         raise Http404
     # always PDF, so that a browser never executes an uploaded HTML file
-    response = FileResponse(file, filename=os.path.basename(path), content_type='application/pdf')
+    response = FileResponse(
+        file, as_attachment=as_attachment, filename=os.path.basename(path), content_type='application/pdf')
     # otherwise the browser could show the file after logging out
     response['Cache-Control'] = 'private, no-store'
     return response
@@ -515,14 +518,58 @@ def download(request, filefolder, filename):
         raise Http404
 
 
+def get_selected_documents(request):
+    """The documents in the URL, all or none."""
+    ids = set(selected_ids(request.GET, 'document'))
+    documents = list(Document.objects.visible_to(request.user).filter(pk__in=ids).order_by('-docdate', '-id'))
+    if not documents or len(documents) != len(ids):
+        raise Http404
+    return documents
+
+
+@login_required
+def download_documents(request):
+    """Save the file of one document or a ZIP archive with those of several documents.
+
+    Not every browser can save several files at once.
+    """
+    documents = get_selected_documents(request)
+    if len(documents) == 1:
+        return pdf_response(documents[0].path, as_attachment=True)
+    # on the disk, there is no limit for the size
+    file = tempfile.TemporaryFile()
+    try:
+        used = set()
+        # PDF files are already compressed
+        with zipfile.ZipFile(file, 'w', zipfile.ZIP_STORED, strict_timestamps=False) as archive:
+            for document in documents:
+                archive.write(document.path, unique_name(document.filename, used))
+    except OSError:
+        file.close()
+        raise Http404
+    file.seek(0)
+    response = FileResponse(
+        file, as_attachment=True, filename=f'Dokumente {timezone.localdate().isoformat()}.zip',
+        content_type='application/zip')
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def unique_name(name, used):
+    """Add a number if the name is already used. Windows and macOS ignore upper and lower case."""
+    base, extension = os.path.splitext(name)
+    number = 1
+    while name.casefold() in used:
+        number += 1
+        name = f'{base} ({number}){extension}'
+    used.add(name.casefold())
+    return name
+
+
 @login_required
 def email_draft(request):
     """Download an e-mail draft with one or more documents as attachments."""
-    ids = set(selected_ids(request.GET, 'document'))
-    documents = list(Document.objects.visible_to(request.user).filter(pk__in=ids).order_by('-docdate', '-id'))
-    # all or none
-    if not documents or len(documents) != len(ids):
-        raise Http404
+    documents = get_selected_documents(request)
     try:
         content = create_draft(documents)
     except DraftTooLarge:
